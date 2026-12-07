@@ -207,3 +207,5 @@ body.has-brand-logo #wsSwitch .ws-logo { display: none; }
   .st-mem-seen { width: auto; }
   .st-saved { right: 50%; transform: translate(50%, 10px); bottom: 16px; } .st-saved.in { transform: translate(50%, 0); }
 }
+
+.st-av-btns { display: flex; flex-wrap: wrap; gap: 8px; }

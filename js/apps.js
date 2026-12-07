@@ -212,8 +212,42 @@
     } catch {}
     return "";
   }
+  /* the original of my uploaded photo and how it was framed, kept in this browser (IndexedDB, so it doesn't fill
+     localStorage): { blob, crop: { zoom, nx, ny }, sig } where sig ties it to the photo it produced */
+  const photoDB = () => new Promise((ok, no) => { const r = indexedDB.open("lumen-photos", 1); r.onupgradeneeded = () => r.result.createObjectStore("src"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  async function photoSrc(key, val) {
+    try {
+      const db = await photoDB();
+      return await new Promise((ok, no) => {
+        const tx = db.transaction("src", val === undefined ? "readonly" : "readwrite"), st = tx.objectStore("src");
+        const r = val === undefined ? st.get(key) : val === null ? st.delete(key) : st.put(val, key);
+        r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+      });
+    } catch { return undefined; }
+  }
+  const photoSig = data => String(data || "").slice(-80);
+  const meKey = () => { try { return Data.me().key || "me"; } catch { return "me"; } };
+  // shrink very large originals before keeping them (the crop never needs more than this)
+  async function keepable(blob, img) {
+    const MAX = 1600, big = Math.max(img.naturalWidth, img.naturalHeight);
+    if (big <= MAX && blob.size < 3 * 1024 * 1024) return blob;
+    const s = Math.min(1, MAX / big), c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise(r => c.toBlob(b => r(b || blob), "image/jpeg", .9));
+  }
+  /* change the framing of my photo again: from the original when this browser has it, else from the photo itself */
+  async function adjustPhoto(current) {
+    current = current || uploadedOf(Data.me());
+    if (!current) return cropPhoto();
+    const rec = await photoSrc(meKey());
+    if (rec && rec.blob && rec.sig === photoSig(current)) return cropPhoto(rec.blob, { start: rec.crop, adjust: true });
+    const blob = await (await fetch(current)).blob();
+    return cropPhoto(new File([blob], "photo.jpg", { type: blob.type || "image/jpeg" }), { adjust: true, fromCrop: true });
+  }
+
   /* upload a photo (passport style): pick a file, then drag and zoom it into a circle; returns a 320 × 320 JPEG data URL or null */
-  async function cropPhoto(file) {
+  async function cropPhoto(file, copts = {}) {
     if (!file) { const fs = await pickFiles(false); file = fs && fs[0]; if (!file) return null; }
     if (!/^image\//.test(file.type)) { UI.toast("Choose a photo (JPG, PNG, WebP or HEIC)"); return null; }
     if (file.size > 15 * 1024 * 1024) { UI.toast("That photo is too big (over 15 MB)"); return null; }
@@ -225,9 +259,11 @@
       const VIEW = Math.min(280, innerWidth - 80), OUT = 320;
       const base = Math.max(VIEW / img.naturalWidth, VIEW / img.naturalHeight); // smallest zoom that still fills the circle
       let zoom = 1, x = 0, y = 0, done = false; // x, y: offset of the photo's centre from the view's centre (px)
+      // reopening: put the photo back where it was (stored as fractions of the shown photo, so it survives a different view size)
+      if (copts.start) { zoom = Math.max(1, Math.min(4, +copts.start.zoom || 1)); const w = img.naturalWidth * base * zoom, hh = img.naturalHeight * base * zoom; x = (+copts.start.nx || 0) * w; y = (+copts.start.ny || 0) * hh; }
       const pic = h("img", { src: url, alt: "", draggable: false, class: "ph-img" });
       const view = h("div", { class: "ph-view", style: { width: VIEW + "px", height: VIEW + "px" } }, pic, h("div", { class: "ph-ring" }));
-      const slider = h("input", { type: "range", min: 1, max: 4, step: .01, value: 1, class: "ph-zoom", "aria-label": "Zoom" });
+      const slider = h("input", { type: "range", min: 1, max: 4, step: .01, value: zoom, class: "ph-zoom", "aria-label": "Zoom" });
       const clamp = () => {
         const w = img.naturalWidth * base * zoom, hgt = img.naturalHeight * base * zoom, mx = Math.max(0, (w - VIEW) / 2), my = Math.max(0, (hgt - VIEW) / 2);
         x = Math.max(-mx, Math.min(mx, x)); y = Math.max(-my, Math.min(my, y));
@@ -241,10 +277,10 @@
       const end = () => { drag = null; view.classList.remove("grab"); };
       view.addEventListener("pointerup", end); view.addEventListener("pointercancel", end);
       const save = h("button", { type: "button", class: "btn primary", text: "Use this photo" });
-      const m = UI.modal("Your photo", h("div", { class: "ph-crop" },
-        h("p", { class: "ph-sub", text: "Drag to move and zoom in so your face fills the circle, like a passport photo." }),
+      const m = UI.modal(copts.adjust ? "Adjust your photo" : "Your photo", h("div", { class: "ph-crop" },
+        h("p", { class: "ph-sub", text: copts.fromCrop ? "Drag to move and zoom in. (The original photo isn't saved in this browser, so you can only zoom in further. Upload it again to zoom out.)" : "Drag to move and zoom in so your face fills the circle, like a passport photo." }),
         view, h("div", { class: "ph-zrow" }, h("span", { text: "−" }), slider, h("span", { text: "+" })),
-        h("div", { class: "f-actions" }, h("button", { type: "button", class: "btn", text: "Choose another photo", onclick: async () => { done = true; m.close(); URL.revokeObjectURL(url); resolve(await cropPhoto()); } }),
+        h("div", { class: "f-actions" }, h("button", { type: "button", class: "btn", text: copts.adjust ? "Upload a different photo" : "Choose another photo", onclick: async () => { done = true; m.close(); URL.revokeObjectURL(url); resolve(await cropPhoto()); } }),
           h("span", { style: { display: "flex", gap: "8px" } }, h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => m.close() }), save))),
         { className: "ph-modal", onClose: () => { if (!done) { URL.revokeObjectURL(url); resolve(null); } } });
       m.el.style.width = Math.min(420, innerWidth - 24) + "px";
@@ -255,7 +291,13 @@
         g.imageSmoothingQuality = "high";
         g.drawImage(img, OUT / 2 + x * (OUT / VIEW) - img.naturalWidth * s / 2, OUT / 2 + y * (OUT / VIEW) - img.naturalHeight * s / 2, img.naturalWidth * s, img.naturalHeight * s);
         const data = c.toDataURL("image/jpeg", .86);
-        done = true; m.close(); URL.revokeObjectURL(url); resolve(data);
+        done = true; m.close();
+        // keep the original and the framing so the crop can be changed later (not when re-cropping a crop: that original is gone)
+        if (!copts.fromCrop) {
+          const w = img.naturalWidth * base * zoom, hh = img.naturalHeight * base * zoom;
+          keepable(file, img).then(blob => photoSrc(meKey(), { blob, crop: { zoom, nx: x / w, ny: y / hh }, sig: photoSig(data), at: Date.now() }));
+        }
+        URL.revokeObjectURL(url); resolve(data);
       };
       paint();
     });
@@ -436,12 +478,18 @@
             const select = () => { v[f.key] = id; ctl.querySelectorAll(".av-opt").forEach(x => x.classList.toggle("on", x.dataset.id === id)); };
             const b = h("button", { type: "button", class: "av-opt" + (id === "img" ? " av-opt-up" : "") + ((v[f.key] || "") === id ? " on" : ""), title: label, dataset: { id }, onclick: async () => {
               // the photo tile: upload (or replace) a photo; picking it again when one is there just selects it
-              if (id === "img" && (!v[imgKey] || v[f.key] === "img")) {
-                const data = await cropPhoto(); if (!data) return;
-                v[imgKey] = data; b.replaceChildren(tile("img"), h("small", { text: "Your photo" }), h("span", { class: "av-chg", text: "Change" }));
+              if (id === "img") {
+                const setPhoto = data => { v[imgKey] = data; b.replaceChildren(tile("img"), h("small", { text: "Your photo" }), h("span", { class: "av-chg", text: "Edit" })); select(); };
+                if (!v[imgKey]) { const data = await cropPhoto(); if (data) setPhoto(data); return; }
+                if (v[f.key] === "img") { // already chosen: change the crop, or swap the photo
+                  return UI.menu(b, [
+                    { label: "Adjust crop…", icon: "text", onClick: async () => { const data = await adjustPhoto(v[imgKey]); if (data) setPhoto(data); } },
+                    { label: "Upload a different photo…", icon: "plus", onClick: async () => { const data = await cropPhoto(); if (data) setPhoto(data); } },
+                  ]);
+                }
               }
               select();
-            } }, tile(id), h("small", { text: label }), id === "img" && v[imgKey] ? h("span", { class: "av-chg", text: "Change" }) : null);
+            } }, tile(id), h("small", { text: label }), id === "img" && v[imgKey] ? h("span", { class: "av-chg", text: "Edit" }) : null);
             return b;
           }));
         }
@@ -572,7 +620,12 @@
   Apps.onWorkspace.add(() => setTimeout(ensureAvatar, 1200));
   Apps.ensureAvatar = ensureAvatar;
 
-  Object.assign(Apps, { chooseAvatar, cropPhoto, avatar, avatars, colorFor, personPicker, peoplePicker, form, panel, header, tabs, iso, today, addDays, fmtDate, fmtTime, fmtDateTime, money, currency, empty,
+  /* Settings → Your profile → Adjust photo: re-crop and save straight away */
+  async function adjustMyPhoto() {
+    const data = await adjustPhoto(); if (!data) return false;
+    Data.setAvatar("img", data); UI.toast("📷 Photo updated"); return true;
+  }
+  Object.assign(Apps, { chooseAvatar, cropPhoto, adjustPhoto, adjustMyPhoto, avatar, avatars, colorFor, personPicker, peoplePicker, form, panel, header, tabs, iso, today, addDays, fmtDate, fmtTime, fmtDateTime, money, currency, empty,
     pickFiles, attach, openFile, fileChip, fileSize, mentioned, mentionAssist, handleOf, liveTasks, isMyTask, canSeeChat, eventsBetween });
 
   Apps.init = () => {

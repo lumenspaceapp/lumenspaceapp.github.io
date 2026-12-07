@@ -24,7 +24,7 @@
     { id: "signout", t: "Sign out or switch account", k: ["signout", "logout", "switch", "account", "another"],
       a: "Click your name at the bottom of the sidebar → <b>Sign out</b>. Then sign in again with the other Google account.", act: [] },
     { id: "avatar", t: "Change my avatar or name", k: ["avatar", "profile", "picture", "photo", "name", "icon", "change"],
-      a: "Open <b>Settings → Your profile → Change avatar</b> to <b>upload your own photo</b> (drag and zoom it into the circle, like a passport photo, so teammates recognise you), or pick from 14 avatars, your Google photo, or your initial. It shows on chat, tasks, comments and the team directory. Job title and department live in <b>Company & HR → Edit my profile</b>.", act: ["avatar", "settings"] },
+      a: "Open <b>Settings → Your profile → Change avatar</b> to <b>upload your own photo</b> (drag and zoom it into the circle, like a passport photo, so teammates recognise you; later use <b>📷 Adjust photo</b> to change the crop), or pick from 14 avatars, your Google photo, or your initial. It shows on chat, tasks, comments and the team directory. Job title and department live in <b>Company & HR → Edit my profile</b>.", act: ["avatar", "settings"] },
 
     // ---------- pages & editor ----------
     { id: "new-page", pages: true, t: "Create a page", k: ["page", "new", "create", "document", "doc", "note"],
