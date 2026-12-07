@@ -429,7 +429,18 @@
   async function attach(files) {
     const out = [];
     for (const f of files || []) {
-      if (f.size > MAX_FILE) { UI.toast(`“${f.name}” is ${fileSize(f.size)}. Files can be up to 700 KB on the free plan; share bigger ones as a link.`); continue; }
+      if (f.size > MAX_FILE) {
+        // big files go to Cloudflare R2 (js/r2.js) when the site has it
+        if (!(window.R2 && await R2.enabled()) || !window.Cloud?.ws) { UI.toast(`“${f.name}” is ${fileSize(f.size)}. Files can be up to 700 KB here; share bigger ones as a link.`); continue; }
+        if (f.size > R2.MAX) { UI.toast(`“${f.name}” is over 2 GB`); continue; }
+        try {
+          UI.toast(`Uploading “${f.name}”…`);
+          const up = await R2.upload(f);
+          const id = await Data.add("files", { name: f.name, type: f.type || "application/octet-stream", size: f.size, r2: up.r2, folder: "__attachments" });
+          out.push({ id, name: f.name, type: f.type || "", size: f.size });
+        } catch (e) { UI.toast(`Couldn't upload “${f.name}”: ${e.message}`); }
+        continue;
+      }
       const data = await new Promise(r => { const rd = new FileReader(); rd.onload = () => r(rd.result); rd.readAsDataURL(f); });
       const id = await Data.add("files", { name: f.name, type: f.type || "application/octet-stream", size: f.size, data, folder: "__attachments" });
       out.push({ id, name: f.name, type: f.type || "", size: f.size });
@@ -440,6 +451,13 @@
     const f = Data.get("files", att.id);
     if (!f) return UI.toast("That file is no longer available");
     if (f.type === "link") return window.open(f.url, "_blank", "noopener");
+    if (f.r2 && window.R2) { // big file: open or download through a signed link
+      const view = /^(image|video|audio)\/|pdf|^text\//.test(f.type);
+      const w = view ? window.open("about:blank", "_blank") : null;
+      R2.url(f.r2, { download: !view, name: f.name }).then(u => { if (w) w.location = u; else { const a = h("a", { href: u, download: f.name }); document.body.append(a); a.click(); a.remove(); } })
+        .catch(e => { w?.close(); UI.toast("Couldn't open the file: " + e.message); });
+      return;
+    }
     fetch(f.data).then(r => r.blob()).then(b => {
       const u = URL.createObjectURL(b);
       if (/^(image|video|audio)\/|pdf|^text\//.test(f.type)) window.open(u, "_blank", "noopener");
@@ -449,10 +467,10 @@
   }
   // a clickable chip for an attachment; images show a small preview
   function fileChip(att, onRemove) {
-    const f = Data.get("files", att.id), img = f && /^image\//.test(f.type) && f.data;
+    const f = Data.get("files", att.id), img = f && /^image\//.test(f.type) && (f.data || f.r2);
     const ic = /pdf/.test(att.type) ? "📕" : /sheet|excel|csv/.test(att.type) ? "📊" : /word|document/.test(att.type) ? "📄" : /zip/.test(att.type) ? "🗜️" : "📎";
     return h("span", { class: "file-chip" + (img ? " img" : ""), title: att.name, onclick: e => { if (!e.target.closest(".fc-x")) openFile(att); } },
-      img ? h("img", { src: f.data, alt: "" }) : h("span", { class: "fc-ic", text: ic }),
+      img ? (f.data ? h("img", { src: f.data, alt: "" }) : (i => { R2?.url(f.r2).then(u => (i.src = u)).catch(() => {}); return i; })(h("img", { alt: "" }))) : h("span", { class: "fc-ic", text: ic }),
       h("span", { class: "fc-n", text: att.name }), h("small", { text: fileSize(att.size) }),
       onRemove ? h("button", { class: "fc-x", type: "button", title: "Remove", text: "×", onclick: e => { e.stopPropagation(); onRemove(att); } }) : null);
   }

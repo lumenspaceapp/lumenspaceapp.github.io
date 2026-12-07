@@ -34,3 +34,9 @@ SITE_URL = "https://lumenspaceapp.github.io"
 #   MAIL_FROM_NAME = "Lumen"                  # shown as the sender name
 #   SITE_URL = "https://lumenspaceapp.github.io"
 #   BRAND_NAME = "Lumen"                      # product name used in the email
+
+# Large files (src/files.js): Cloudflare R2 bucket. Create it once with  npx wrangler r2 bucket create lumen-files
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "lumen-files"
+# plus the secret FILES_SIGNING_KEY (any long random text) that signs download links

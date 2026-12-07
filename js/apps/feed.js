@@ -113,7 +113,7 @@
   function toPending(files) {
     const out = [];
     for (let f of files || []) {
-      if (f.size > MAX_FILE) { UI.toast(`“${f.name}” is ${Apps.fileSize(f.size)}. Files can be up to 700 KB; share bigger ones as a link.`); continue; }
+      if (f.size > (window.R2?.limit() || MAX_FILE)) { UI.toast(`“${f.name}” is ${Apps.fileSize(f.size)}. Files can be up to ${window.R2?.limitText() || "700 KB"}; share bigger ones as a link.`); continue; }
       if (/^image\//.test(f.type) && /^image\.\w+$/.test(f.name)) f = new File([f], "Pasted image " + new Date().toLocaleTimeString().replace(/:/g, ".") + "." + (f.type.split("/")[1] || "png"), { type: f.type });
       out.push({ file: f, url: /^image\//.test(f.type) ? URL.createObjectURL(f) : null });
     }

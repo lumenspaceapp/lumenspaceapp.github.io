@@ -1,6 +1,7 @@
 /* Lumi AI: a Cloudflare Worker that lets signed-in Lumen users chat with Claude.
    The Anthropic API key never leaves this worker (it's a Cloudflare secret).
    POST /chat    { messages: [{role, content}], state: "…" }   the Lumi help chat (js/help.js)
+   /files/*      large files in Cloudflare R2: upload, signed links, delete (files.js)
    POST /push    { ws, to, title, body, link, tag, type }      push notifications to members' devices (push.js)
    POST /site    { url }                                      reads a company website so the app can tailor a workspace (site.js)
    POST /invite  { ws, email, note? }                         branded invite email with a one-click sign-in link (invite.js)
@@ -16,6 +17,7 @@ import { handleApi } from "./api.js";
 import { handleInvite } from "./invite.js";
 import { handleSite } from "./site.js";
 import { handlePush } from "./push.js";
+import { handleFiles } from "./files.js";
 
 const MODEL = "claude-opus-5-5";
 const MAX_TURNS = 12, MAX_CHARS = 2000;
@@ -78,7 +80,7 @@ const hits = new Map(); // uid -> timestamps
 function cors(env, origin) {
   const allowed = (env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
   const ok = allowed.includes(origin);
-  return { "Access-Control-Allow-Origin": ok ? origin : allowed[0] || "", "Access-Control-Allow-Methods": "POST, OPTIONS",
+  return { "Access-Control-Allow-Origin": ok ? origin : allowed[0] || "", "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "86400", Vary: "Origin" };
 }
 const json = (status, body, headers) => new Response(JSON.stringify(body), { status, headers: { ...headers, "Content-Type": "application/json" } });
@@ -147,10 +149,18 @@ export default {
     // The public API has its own auth (API keys) and CORS (any origin), so it is routed before everything else.
     const path = new URL(req.url).pathname;
     if (path === "/v1" || path.startsWith("/v1/")) return handleApi(req, env, ctx);
+    // large files (worker/src/files.js): the signed download link and the status check work without signing in
+    if (path === "/files/get") return handleFiles(req, env, null, (s, b) => json(s, b, { "Access-Control-Allow-Origin": "*" }));
+    if (path === "/files/status") return json(200, { enabled: !!(env.FILES && env.FILES_SIGNING_KEY), max: 2 * 1024 ** 3 }, { "Access-Control-Allow-Origin": "*" });
     const origin = req.headers.get("Origin") || "", headers = cors(env, origin);
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
     const url = new URL(req.url);
     if (url.pathname === "/health") return json(200, { ok: true, model: MODEL }, headers);
+    // large files: upload, signed links, delete (worker/src/files.js): signed-in members, from the Lumen site only
+    if (url.pathname.startsWith("/files/")) {
+      if (headers["Access-Control-Allow-Origin"] !== origin) return json(403, { error: "origin_not_allowed" }, headers);
+      return handleFiles(req, env, await verifyUser(req, env), (s, b) => json(s, b, headers));
+    }
     // push notifications to people's devices (worker/src/push.js): signed-in members, from the Lumen site only
     if (req.method === "POST" && url.pathname === "/push") {
       if (headers["Access-Control-Allow-Origin"] !== origin) return json(403, { error: "origin_not_allowed" }, headers);

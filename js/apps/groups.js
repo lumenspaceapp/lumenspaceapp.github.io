@@ -554,7 +554,7 @@
     const pendBox = h("div", { class: "file-list gr-pend" });
     const paintPend = () => pendBox.replaceChildren(...pend.map(f => h("span", { class: "file-chip" }, h("span", { class: "fc-ic", text: /^image\//.test(f.type) ? "🖼️" : "📎" }),
       h("span", { class: "fc-n", text: f.name }), h("small", { text: Apps.fileSize(f.size) }), h("button", { class: "fc-x", type: "button", title: "Remove", text: "×", onclick: () => { pend = pend.filter(x => x !== f); paintPend(); } }))));
-    const addFiles = fs => { (fs || []).forEach(f => { if (f.size > MAX_FILE) UI.toast(`“${f.name}” is ${Apps.fileSize(f.size)}. Files can be up to 700 KB; share bigger ones as a link.`); else pend.push(f); }); paintPend(); };
+    const addFiles = fs => { (fs || []).forEach(f => { if (f.size > (window.R2?.limit() || MAX_FILE)) UI.toast(`“${f.name}” is ${Apps.fileSize(f.size)}. Files can be up to ${window.R2?.limitText() || "700 KB"}; share bigger ones as a link.`); else pend.push(f); }); paintPend(); };
     ta.addEventListener("paste", e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } });
     ta.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); publish(); } });
     const pub = h("button", { class: "btn primary", text: "Publish", onclick: () => publish() });
@@ -961,7 +961,7 @@
       if (!isMember(g)) return UI.toast("Join the group to upload files");
       const folder = await ensureFolder(g);
       for (const f of fs) {
-        if (f.size > MAX_FILE) { UI.toast(`“${f.name}” is ${Apps.fileSize(f.size)}. Files can be up to 700 KB on the free plan; add bigger ones as a link.`); continue; }
+        if (f.size > (window.R2?.limit() || MAX_FILE)) { UI.toast(`“${f.name}” is ${Apps.fileSize(f.size)}. Files can be up to ${window.R2?.limitText() || "700 KB"}; add bigger ones as a link.`); continue; }
         const data = await new Promise(r => { const rd = new FileReader(); rd.onload = () => r(rd.result); rd.readAsDataURL(f); });
         await Data.add("files", { name: f.name, type: f.type || "application/octet-stream", size: f.size, data, folder });
         UI.toast("⬆ Uploaded " + f.name);

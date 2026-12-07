@@ -65,9 +65,15 @@
     const p = navigator.clipboard?.writeText ? navigator.clipboard.writeText(t) : Promise.reject();
     p.then(() => UI.toast("🔗 Link copied"), () => window.prompt("Copy this link", t));
   }
-  const blobOf = f => fetch(f.data).then(r => r.blob());
+  // a stored file lives in the database (`data`, small) or in Cloudflare R2 (`r2`, big; js/r2.js)
+  const stored = f => !!(f && (f.data || f.r2));
+  const srcOf = async f => f.data || (f.r2 && window.R2 ? await R2.url(f.r2) : "");
+  const blobOf = async f => fetch(await srcOf(f)).then(r => r.blob());
+  const pdfSrc = async f => (f.data ? { data: bytes(f.data) } : { url: await srcOf(f) });
+  const bigOn = () => !!(window.R2?.on && window.Cloud?.ws), limitText = () => (bigOn() ? "2 GB" : "700 KB");
   function bytes(data) { const b = atob(String(data).split(",")[1] || ""), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
   function download(f) {
+    if (f?.r2 && window.R2) { R2.url(f.r2, { download: true, name: f.name }).then(u => { const a = h("a", { href: u, download: f.name || "file" }); document.body.append(a); a.click(); a.remove(); }, () => UI.toast("Couldn't download " + f.name)); return; }
     if (!f?.data) return UI.toast(f?.type === "link" ? "Links can't be downloaded. Open the link instead." : "Nothing to download");
     blobOf(f).then(b => {
       const u = URL.createObjectURL(b), a = h("a", { href: u, download: f.name || "file" });
@@ -118,7 +124,7 @@
     const k = f.id + ":" + modOf(f);
     if (thumbs.has(k)) return thumbs.get(k);
     const p = thumbQ = thumbQ.catch(() => {}).then(async () => {
-      const lib = await pdfjs(), doc = await lib.getDocument({ data: bytes(f.data) }).promise;
+      const lib = await pdfjs(), doc = await lib.getDocument(await pdfSrc(f)).promise;
       try {
         const page = await doc.getPage(1), vp0 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: 360 / vp0.width });
         const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
@@ -451,29 +457,29 @@
   async function newVersion(f, nu) {
     f = Data.get("files", f.id) || f;
     const me = meKey(), at = modOf(f), by = f.modifiedBy || ownerOf(f);
-    const vid = await Data.add("files", { name: f.name, type: f.type, size: f.size || 0, data: f.data, folder: "__versions", of: f.id, at, by });
+    const vid = await Data.add("files", { name: f.name, type: f.type, size: f.size || 0, ...(f.r2 ? { r2: f.r2 } : { data: f.data }), folder: "__versions", of: f.id, at, by });
     const versions = [...(f.versions || []), { id: vid, at, by, size: f.size || 0 }];
     while (versions.length > keep()) { const old = versions.shift(); Data.remove("files", old.id); }
-    await Data.update("files", f.id, { ...nu, versions, modified: Date.now(), modifiedBy: me });
+    await Data.update("files", f.id, { data: null, r2: null, ...nu, versions, modified: Date.now(), modifiedBy: me });
   }
   async function restoreVersion(f, v) {
     const vd = Data.get("files", v.id);
     if (!vd) return UI.toast("That version is no longer available");
     f = Data.get("files", f.id) || f;
     const me = meKey(), at = modOf(f), by = f.modifiedBy || ownerOf(f);
-    const vid = await Data.add("files", { name: f.name, type: f.type, size: f.size || 0, data: f.data, folder: "__versions", of: f.id, at, by });
+    const vid = await Data.add("files", { name: f.name, type: f.type, size: f.size || 0, ...(f.r2 ? { r2: f.r2 } : { data: f.data }), folder: "__versions", of: f.id, at, by });
     const versions = [...(f.versions || []).filter(x => x.id !== v.id), { id: vid, at, by, size: f.size || 0 }];
     while (versions.length > keep()) { const old = versions.shift(); Data.remove("files", old.id); }
-    await Data.update("files", f.id, { data: vd.data, type: vd.type, size: vd.size || 0, versions, modified: Date.now(), modifiedBy: me });
+    await Data.update("files", f.id, { data: vd.data || null, r2: vd.r2 || null, type: vd.type, size: vd.size || 0, versions, modified: Date.now(), modifiedBy: me });
     Data.remove("files", v.id);
   }
   async function uploadVersion(f) {
     if (!versionsOn()) return UI.toast("File versions are switched off in Settings → Tools.");
     const [file] = await Apps.pickFiles(false);
     if (!file) return;
-    if (file.size > MAX) return UI.toast(`“${file.name}” is ${size(file.size)}. Files can be up to 700 KB on the free plan.`);
-    const data = await readData(file);
-    await newVersion(f, { type: file.type || f.type, size: file.size, data });
+    if (file.size > MAX && !bigOn()) return UI.toast(`“${file.name}” is ${size(file.size)}. Files can be up to 700 KB here.`);
+    if (file.size > MAX) { UI.toast(`Uploading “${file.name}”…`); const up = await R2.upload(file); await newVersion(f, { type: file.type || f.type, size: file.size, r2: up.r2 }); }
+    else { const data = await readData(file); await newVersion(f, { type: file.type || f.type, size: file.size, data }); }
     const me = Data.me();
     Data.notify(ownerOf(f), `🔄 <b>${esc(me.name)}</b> uploaded a new version of <b>${esc(f.name)}</b>`, "#/app/drive/f:" + f.id);
     UI.toast("⬆ New version uploaded");
@@ -695,7 +701,7 @@
       entries = (entries || []).filter(e => e && e.file);
       if (!entries.length || !t) return;
       const w = world(), me = meKey();
-      const here = new Map((w.fils.get(t.folder) || []).filter(f => f.data && w.live(f, false) && (t.folder || inRoot(w, f, t.scope))).map(f => [String(f.name).toLowerCase(), f]));
+      const here = new Map((w.fils.get(t.folder) || []).filter(f => stored(f) && w.live(f, false) && (t.folder || inRoot(w, f, t.scope))).map(f => [String(f.name).toLowerCase(), f]));
       const dupes = entries.filter(e => !e.path && here.has(e.file.name.toLowerCase()));
       let mode = "both";
       if (dupes.length && versionsOn()) { mode = await askDupes(dupes.length); if (!mode) return; }
@@ -715,17 +721,18 @@
       for (const e of entries) {
         const row = upRow(e.path ? e.path + "/" + e.file.name : e.file.name, e.file.size);
         try {
-          if (e.file.size > MAX) { big++; row.status("Over 700 KB · add it as a link", "err"); continue; }
-          const data = await readData(e.file, p => row.set(p * .85));
+          if (e.file.size > MAX && (!bigOn() || e.file.size > R2.MAX)) { big++; row.status(bigOn() ? "Over 2 GB" : "Over 700 KB · add it as a link", "err"); continue; }
+          // small files live in the database; big ones go to Cloudflare R2 (js/r2.js)
+          const body = e.file.size > MAX ? { r2: (await R2.upload(e.file, { onProgress: p => row.set(p * .95) })).r2 } : { data: await readData(e.file, p => row.set(p * .85)) };
           const old = !e.path && mode === "version" && here.get(e.file.name.toLowerCase());
-          if (old && w.canEdit(old, false)) await newVersion(old, { type: e.file.type || old.type, size: e.file.size, data });
-          else await Data.add("files", { name: e.file.name, type: e.file.type || "application/octet-stream", size: e.file.size, data, folder: await dirFor(e.path || ""), scope: t.scope, owner: me });
+          if (old && w.canEdit(old, false)) await newVersion(old, { type: e.file.type || old.type, size: e.file.size, ...body });
+          else await Data.add("files", { name: e.file.name, type: e.file.type || "application/octet-stream", size: e.file.size, ...body, folder: await dirFor(e.path || ""), scope: t.scope, owner: me });
           row.set(1); row.status(old ? "New version" : "Done", "ok"); ok++;
         } catch (err) { console.error(err); row.status("Failed", "err"); }
         finally { upDone++; upPaint(); }
       }
       if (ok && t.elsewhere) UI.toast(`⬆ Saved to My Drive`);
-      if (big) UI.toast(`${plural(big, "file")} ${big === 1 ? "is" : "are"} over 700 KB (free plan limit). Add big files as links.`, { label: "Add link", run: addLink });
+      if (big) UI.toast(bigOn() ? `${plural(big, "file")} ${big === 1 ? "is" : "are"} over 2 GB.` : `${plural(big, "file")} ${big === 1 ? "is" : "are"} over 700 KB. Add big files as links.`, { label: "Add link", run: addLink });
       if (upDone >= upJobs) upHide = setTimeout(() => upBox.classList.remove("on"), big ? 9000 : 3500);
     }
 
@@ -829,7 +836,7 @@
       const free = (name, taken) => { if (!taken.has(String(name).toLowerCase())) return name; const m = String(name).match(/^(.*?)(\.[^.]+)?$/); let i = 1, nm; do { nm = `${m[1]} (copy${i > 1 ? " " + i : ""})${m[2] || ""}`; i++; } while (taken.has(nm.toLowerCase())); return nm; };
       const copyFile = async (f, pid, taken) => {
         const name = taken ? free(f.name, taken) : f.name; if (taken) taken.add(name.toLowerCase());
-        await Data.add("files", { name, type: f.type, size: f.size || 0, ...(f.data ? { data: f.data } : {}), ...(f.url ? { url: f.url } : {}), ...(f.gdrive ? { gdrive: f.gdrive } : {}), folder: pid, scope: d.scope, owner: me }); n++;
+        await Data.add("files", { name, type: f.type, size: f.size || 0, ...(f.data ? { data: f.data } : {}), ...(f.r2 ? { r2: f.r2 } : {}), ...(f.url ? { url: f.url } : {}), ...(f.gdrive ? { gdrive: f.gdrive } : {}), folder: pid, scope: d.scope, owner: me }); n++;
       };
       const copyDir = async (fd, pid, taken, depth) => {
         const name = taken ? free(fd.name, taken) : fd.name; if (taken) taken.add(name.toLowerCase());
@@ -911,7 +918,7 @@
     }
     async function downloadMany(list) {
       const w = world(), out = [];
-      list.forEach(({ x, isF }) => { if (isF) w.desc(x.id).files.filter(f => !f.deleted && f.data).forEach(f => out.push(f)); else if (x.data) out.push(x); });
+      list.forEach(({ x, isF }) => { if (isF) w.desc(x.id).files.filter(f => !f.deleted && stored(f)).forEach(f => out.push(f)); else if (stored(x)) out.push(x); });
       if (!out.length) return UI.toast("No files to download (links can't be downloaded)");
       if (out.length > 1) UI.toast(`⬇ Downloading ${plural(out.length, "file")}…`);
       for (const f of out) { download(f); await new Promise(r => setTimeout(r, 350)); }
@@ -968,7 +975,7 @@
         !ed ? { label: "Only people who can edit it can restore it", icon: "lock", onClick: () => {} } : null];
       return [
         isF ? { label: "Open", icon: "arrow", onClick: () => openEntry(e) } : opts.inViewer ? null : { label: "Preview", icon: "expand", onClick: () => openEntry(e) },
-        !isF && x.data ? { label: "Download", icon: "download", onClick: () => download(x) } : null,
+        !isF && stored(x) ? { label: "Download", icon: "download", onClick: () => download(x) } : null,
         !isF && x.type === "link" ? { label: "Open link", icon: "link", onClick: () => window.open(safeUrl(x.url), "_blank", "noopener") } : null,
         !isF && x.type === "link" && ed && GD()?.parse(x.url) ? { label: { folder: "Open as live folder", file: "Open as live file" }[GD().parse(x.url).kind] || "Open live from Google Drive", iconHtml: GD().LOGO, onClick: () => convertLink(x) } : null,
         (!isF && x.type === "gdrive") || (isF && isGFolder(x)) ? { label: "Open in Google Drive", iconHtml: GD()?.LOGO || "🔗", onClick: () => window.open(safeUrl(isF ? (x.gdrive.url || "https://drive.google.com/drive/folders/" + x.gdrive.id) : x.url), "_blank", "noopener") } : null,
@@ -981,7 +988,7 @@
         ed && !groupRoot ? { label: "Rename", icon: "text", onClick: () => rename(x, isF) } : null,
         ed && !groupRoot ? { label: "Move to…", icon: "arrow", onClick: () => moveItems(list) } : null,
         { label: "Copy to…", icon: "copy", onClick: () => copyItems(list) },
-        !isF && ed && x.data && versionsOn() ? { label: "Upload new version", icon: "turn", onClick: () => uploadVersion(x) } : null,
+        !isF && ed && stored(x) && versionsOn() ? { label: "Upload new version", icon: "turn", onClick: () => uploadVersion(x) } : null,
         !isF && !opts.inViewer ? { label: "Details & comments", icon: "page", onClick: () => openEntry(e, "details") } : null,
         groupRoot && G()?.open ? { label: "Open workgroup", iconHtml: esc(groupIcon(w.groupOf.get(x.id))), onClick: () => G().open(w.groupOf.get(x.id).id) } : null,
         { sep: true },
@@ -1081,6 +1088,7 @@
       }
       const k = kindOf(x);
       if (k === "image" && x.data) return h("div", { class: "dv-thumb", style: { backgroundImage: `url("${x.data}")` } });
+      if (k === "image" && x.r2 && window.R2) { const d = h("div", { class: "dv-thumb" }); R2.url(x.r2).then(u => { d.style.backgroundImage = `url("${u}")`; }).catch(() => {}); return d; }
       if (k === "pdf" && x.data && big) {
         const el = h("div", { class: "dv-ic dv-pdf", dataset: { pdf: x.id } }, h("span", { text: "📕" }));
         const k2 = x.id + ":" + modOf(x);
@@ -1258,7 +1266,7 @@
       if (folder) return Apps.empty("📂", "This folder is empty. Drop files here or use + New.", W.folders.get(folder) && W.canEdit(W.folders.get(folder), true) ? up : null);
       return {
         my: () => Apps.empty("👤", "Your private space. Drop files here; only you see them until you share them.", up),
-        company: () => Apps.empty("🏢", "Drop files here to share them with everyone. Images, PDFs and docs up to 700 KB.", companyEdit() ? up : null),
+        company: () => Apps.empty("🏢", "Drop files here to share them with everyone. Images, PDFs, docs and videos up to " + limitText() + ".", companyEdit() ? up : null),
         shared: () => Apps.empty("🤝", "Nothing has been shared with you yet."),
         recent: () => Apps.empty("🕘", "Files you open or change show up here."),
         starred: () => Apps.empty("⭐", "Star files and folders to find them fast."),
@@ -1593,7 +1601,7 @@
       const used = drive + bin + ver + att, pct = Math.min(100, used / GB * 100);
       const seg = (n, cls) => h("i", { class: cls, style: { width: (n / GB * 100) + "%" } });
       const row = (cls, l, n) => h("div", { class: "dv-strow" }, h("span", { class: "dv-dot " + cls }), h("span", { text: l }), h("b", { text: size(n) }));
-      const big = w.files.filter(f => f.data && w.canSee(f, false)).sort((a, b) => (b.size || 0) - (a.size || 0)).slice(0, 10);
+      const big = w.files.filter(f => stored(f) && w.canSee(f, false)).sort((a, b) => (b.size || 0) - (a.size || 0)).slice(0, 10);
       const m = UI.modal("Storage", h("div", { class: "dv-stmodal" },
         h("div", { class: "dv-st-big" }, h("b", { text: size(used) }), h("span", { text: ` used of the 1 GB guideline (${pct < 1 ? pct.toFixed(2) : Math.round(pct)}%)` })),
         h("div", { class: "dv-meter big" }, seg(drive, "s-drive"), seg(bin, "s-bin"), seg(ver, "s-ver"), seg(att, "s-att")),
@@ -1640,7 +1648,7 @@
       function show(full) {
         const fx = Data.get("files", cur);
         if (!fx || fx.deleted) { UI.toast(fx ? "That file was moved to the recycle bin" : "That file was deleted"); return closeViewer(); }
-        const sk = fx.id + ":" + modOf(fx) + ":" + (fx.data ? fx.data.length : fx.url);
+        const sk = fx.id + ":" + modOf(fx) + ":" + (fx.data ? fx.data.length : fx.r2 || fx.url);
         if (full || sk !== stageKey) { stageKey = sk; drawStage(fx); }
         drawTop(fx); drawSide(fx);
         prev.hidden = next.hidden = ids.length < 2;
@@ -1651,12 +1659,13 @@
         stage.className = "dvw-stage k-" + k;
         stage.replaceChildren(h("div", { class: "dvw-load" }, h("span", { class: "dv-spin" })));
         try {
-          if (k === "image" && fx.data) {
-            stage.replaceChildren(...imageViewer(fx.data, fx.name));
-          } else if (k === "pdf" && fx.data) {
+          if (k === "image" && stored(fx)) {
+            const src = await srcOf(fx); if (!still(my)) return;
+            stage.replaceChildren(...imageViewer(src, fx.name));
+          } else if (k === "pdf" && stored(fx)) {
             try {
               const lib = await pdfjs(); if (!still(my)) return;
-              const doc = await lib.getDocument({ data: bytes(fx.data) }).promise;
+              const doc = await lib.getDocument(await pdfSrc(fx)).promise;
               if (!still(my)) { doc.destroy(); return; }
               pdfDoc = doc;
               const p1 = await doc.getPage(1), vp1 = p1.getViewport({ scale: 1 });
@@ -1684,8 +1693,8 @@
               if (!still(my)) return;
               stage.replaceChildren(h("iframe", { class: "dvw-frame", src: u, title: fx.name }));
             }
-          } else if ((k === "text" || k === "md" || k === "csv") && fx.data) {
-            let txt = await fetch(fx.data).then(r => r.text());
+          } else if ((k === "text" || k === "md" || k === "csv") && stored(fx)) {
+            let txt = await fetch(await srcOf(fx), fx.r2 ? { headers: { Range: "bytes=0-1048575" } } : {}).then(r => r.text()); // big text files: the first 1 MB
             if (!still(my)) return;
             const cut = txt.length > 300000; if (cut) txt = txt.slice(0, 300000);
             let view;
@@ -1700,10 +1709,11 @@
               view = h("pre", { class: "dvw-text", text: txt });
             }
             stage.replaceChildren(h("div", { class: "dvw-doc glass-strong" + (k === "csv" ? " wide" : "") }, view, cut ? h("div", { class: "dv-note", text: "This file is long, so only the beginning is shown." }) : null));
-          } else if ((k === "video" || k === "audio") && fx.data) {
-            const u = URL.createObjectURL(await blobOf(fx));
-            if (!still(my)) { URL.revokeObjectURL(u); return; }
-            urls.push(u);
+          } else if ((k === "video" || k === "audio") && stored(fx)) {
+            // big videos stream from R2 (the link supports seeking); small ones play from memory
+            const u = fx.r2 ? await srcOf(fx) : URL.createObjectURL(await blobOf(fx));
+            if (!still(my)) { if (!fx.r2) URL.revokeObjectURL(u); return; }
+            if (!fx.r2) urls.push(u);
             stage.replaceChildren(k === "video" ? h("video", { class: "dvw-video", src: u, controls: true, playsinline: true, preload: "metadata" })
               : h("div", { class: "dvw-other glass-strong" }, h("div", { class: "dvw-big spin", text: "🎵" }), h("b", { text: fx.name }), h("audio", { src: u, controls: true, preload: "metadata" })));
           } else if (k === "gdrive") {
@@ -1716,20 +1726,20 @@
           } else {
             stage.replaceChildren(h("div", { class: "dvw-other glass-strong" }, h("div", { class: "dvw-big", text: KINDS[k][0] }), h("b", { text: fx.name }),
               h("span", { class: "dv-muted", text: `${KINDS[k][1]} · ${size(fx.size)} · no preview for this type` }),
-              fx.data ? h("button", { class: "btn primary", text: "⬇ Download", onclick: () => download(fx) }) : null));
+              stored(fx) ? h("button", { class: "btn primary", text: "⬇ Download", onclick: () => download(fx) }) : null));
           }
         } catch (err) {
           console.error(err);
-          if (still(my)) stage.replaceChildren(h("div", { class: "dvw-other glass-strong" }, h("div", { class: "dvw-big", text: "😕" }), h("b", { text: "Couldn't show this file" }), fx.data ? h("button", { class: "btn primary", text: "⬇ Download", onclick: () => download(fx) }) : null));
+          if (still(my)) stage.replaceChildren(h("div", { class: "dvw-other glass-strong" }, h("div", { class: "dvw-big", text: "😕" }), h("b", { text: "Couldn't show this file" }), stored(fx) ? h("button", { class: "btn primary", text: "⬇ Download", onclick: () => download(fx) }) : null));
         }
       }
-      function openBlob(fx) { blobOf(fx).then(b => { const u = URL.createObjectURL(b); window.open(u, "_blank", "noopener"); setTimeout(() => URL.revokeObjectURL(u), 60000); }); }
+      function openBlob(fx) { if (fx.r2) { srcOf(fx).then(u => window.open(u, "_blank", "noopener")); return; } blobOf(fx).then(b => { const u = URL.createObjectURL(b); window.open(u, "_blank", "noopener"); setTimeout(() => URL.revokeObjectURL(u), 60000); }); }
       function drawTop(fx) {
         const star = (fx.starred || []).includes(meKey()), i = ids.indexOf(cur), k = kindOf(fx);
         title.replaceChildren(h("span", { class: "dvw-ic", text: KINDS[k][0] }), h("div", { class: "dvw-tt" }, h("b", { text: fx.name, title: fx.name }),
           h("small", { text: [ids.length > 1 ? `${i + 1} of ${ids.length}` : "", fx.type === "link" ? "Link" : fx.type === "gdrive" ? "Live from Google Drive" : size(fx.size), "changed " + UI.timeAgo(modOf(fx) || Date.now())].filter(Boolean).join(" · ") })));
         acts.replaceChildren(
-          fx.data ? iconBtn("download", "Download", () => download(fx)) : fx.type === "link" || fx.type === "gdrive" ? iconBtn("link", fx.type === "gdrive" ? "Open in Google Drive" : "Open link", () => window.open(safeUrl(fx.url), "_blank", "noopener")) : null,
+          stored(fx) ? iconBtn("download", "Download", () => download(fx)) : fx.type === "link" || fx.type === "gdrive" ? iconBtn("link", fx.type === "gdrive" ? "Open in Google Drive" : "Open link", () => window.open(safeUrl(fx.url), "_blank", "noopener")) : null,
           iconBtn("star", star ? "Remove star" : "Star", () => toggleStar(fx, false), star ? "dvw-star on" : "dvw-star"),
           h("button", { class: "btn dvw-share", onclick: () => shareDialog(fx, false) }, h("span", { html: UI.icon("lock") }), h("span", { class: "dv-bl", text: "Share" })),
           iconBtn("dots", "More", e => sheetMenu(e.currentTarget, itemActions({ x: fx, isF: false, key: "f:" + fx.id }, { inViewer: true }), { title: fx.name })),
@@ -1754,7 +1764,7 @@
         else if (a.kind === "company") access = h("span", { text: "🏢 Everyone in the workspace" });
         else { const ppl = w.people(fx, false); access = ppl.size ? h("span", { class: "dvw-acc" }, Apps.avatars([a.owner, ...ppl.keys()], 22, 6), h("span", { text: ` Shared with ${plural(ppl.size, "person")}` })) : h("span", { text: `🔒 Only ${a.owner === me ? "you" : owner.name}` }); }
         return h("div", { class: "dvw-details" },
-          k === "image" && fx.data ? h("div", { class: "dvw-prevmini", style: { backgroundImage: `url("${fx.data}")` } }) : null,
+          k === "image" && fx.data ? h("div", { class: "dvw-prevmini", style: { backgroundImage: `url("${fx.data}")` } }) : k === "image" && fx.r2 && window.R2 ? (d => { R2.url(fx.r2).then(u => { d.style.backgroundImage = `url("${u}")`; }).catch(() => {}); return d; })(h("div", { class: "dvw-prevmini" })) : null,
           row("Owner", h("span", { class: "dvw-who" }, Apps.avatar(owner, 22), h("span", { text: owner.name }))),
           row("Type", fx.type === "gdrive" ? (fx.gdrive?.mimeType && GD() ? GD().typeLabel(fx.gdrive.mimeType, fx.name) : "Google Drive file") + " · live" : KINDS[k][1] + (EXT(fx.name) && fx.type !== "link" ? ` (.${EXT(fx.name)})` : "")),
           fx.type === "link" || fx.type === "gdrive" ? row(fx.type === "gdrive" ? "Google Drive" : "Link", h("a", { href: safeUrl(fx.url), target: "_blank", rel: "noopener noreferrer", class: "dvw-url", text: fx.url || "" })) : row("Size", size(fx.size)),
@@ -1762,13 +1772,13 @@
           row("Modified", fmtWhen(modOf(fx)) + (fx.modifiedBy ? ` by ${Data.person(fx.modifiedBy).name}` : "")),
           row("Location", locEl),
           row("Access", access),
-          !versionsOn() ? null : row("Versions", fx.data ? h("button", { class: "dv-link", text: plural((fx.versions || []).length + 1, "version"), onclick: () => { tab = "versions"; drawSide(fx); } }) : "—"),
+          !versionsOn() ? null : row("Versions", stored(fx) ? h("button", { class: "dv-link", text: plural((fx.versions || []).length + 1, "version"), onclick: () => { tab = "versions"; drawSide(fx); } }) : "—"),
           row("Comments", h("button", { class: "dv-link", text: (fx.comments || []).length ? plural(fx.comments.length, "comment") : "Add a comment", onclick: () => { tab = "comments"; drawSide(fx); setTimeout(() => cInput.focus(), 30); } })),
           h("div", { class: "dvw-btns" }, h("button", { class: "btn", text: "🤝 Share", onclick: () => shareDialog(fx, false) }), h("button", { class: "btn", text: "🔗 Copy link", onclick: () => copyText(linkOf(fx.id)) })));
       }
       function versionsEl(fx) {
-        const w = world(), ed = w.canEdit(fx, false) && !!fx.data;
-        if (!fx.data) return h("div", { class: "dv-note", text: fx.type === "link" ? "Links don't have versions." : fx.type === "gdrive" ? "Google Drive keeps this file's versions. Open it in Google Drive to see them." : "This file has no stored content." });
+        const w = world(), ed = w.canEdit(fx, false) && stored(fx);
+        if (!stored(fx)) return h("div", { class: "dv-note", text: fx.type === "link" ? "Links don't have versions." : fx.type === "gdrive" ? "Google Drive keeps this file's versions. Open it in Google Drive to see them." : "This file has no stored content." });
         const vRow = (v, current) => h("div", { class: "dvw-ver" + (current ? " cur" : "") }, Apps.avatar(Data.person(v.by), 28),
           h("div", { class: "dvw-vt" }, h("b", { text: current ? "Current version" : fmtWhen(v.at) }), h("small", { text: [current ? fmtWhen(v.at) : "", Data.person(v.by).name, size(v.size)].filter(Boolean).join(" · ") })),
           current ? h("span", { class: "dv-role", text: "Now" }) : h("span", { class: "dvw-vacts" },
