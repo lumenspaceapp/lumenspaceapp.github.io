@@ -867,18 +867,30 @@
 
     /* projects */
     function projectsView() {
-      const ps = visProjects(), tasks = liveTasks();
-      if (!ps.length) return Apps.empty("📁", "Group related tasks into projects.", h("button", { class: "btn primary", text: "+ Create project", onclick: newProject }));
-      return h("div", { class: "proj-grid" }, ...ps.map((p, i) => {
+      const G = Apps.Groups, all = visProjects(), tasks = liveTasks();
+      const isWG = p => (G?.isWG ? G.isWG(p) : p.type === "group");
+      const projs = all.filter(p => !isWG(p));
+      if (!projs.length) return Apps.empty("📁", "Group related tasks into projects. Projects live inside workgroups.", h("button", { class: "btn primary", text: "+ Create project", onclick: newProject }));
+      const pcard = (p, i) => {
         const mine = tasks.filter(t => t.project === p.id), d = mine.filter(t => t.status === "done").length;
+        const menu = G?.cardMenu ? G.cardMenu(p) : (!G?.canManage || G.canManage(p) ? h("button", { class: "icon-btn xs", html: UI.icon("dots"), onclick: e => { e.stopPropagation(); editProject(p); } }) : null);
         return h("div", { class: "proj-card glass", style: { "--pc": p.color, animationDelay: i * 50 + "ms" }, onclick: () => { project = p.id; tab = "all"; root.querySelectorAll(".app-tabs button")[2].click(); } },
           h("div", { class: "pc-top" }, p.avatar ? h("span", { text: p.avatar }) : h("span", { class: "pc-dot" }), h("b", { text: p.name }),
-            Apps.Groups ? h("button", { class: "icon-btn xs", title: "Open the workgroup space", text: "↗", onclick: e => { e.stopPropagation(); Apps.Groups.open(p.id); } }) : null,
-            !Apps.Groups?.canManage || Apps.Groups.canManage(p) ? h("button", { class: "icon-btn xs", html: UI.icon("dots"), onclick: e => { e.stopPropagation(); editProject(p); } }) : null),
+            G ? h("button", { class: "icon-btn xs", title: "Open the project space", text: "↗", onclick: e => { e.stopPropagation(); G.open(p.id); } }) : null, menu),
           h("div", { class: "pc-desc", text: p.desc || "No description" }),
           h("div", { class: "progress" }, h("span", { style: { width: (mine.length ? d / mine.length * 100 : 0) + "%" } })),
           h("div", { class: "pc-foot", text: `${d}/${mine.length} tasks done` }));
-      }));
+      };
+      // one section per workgroup, then projects that aren't in one
+      const byWG = new Map(); let i = 0;
+      projs.forEach(p => { const k = p.parent && all.some(w => w.id === p.parent) ? p.parent : ""; (byWG.get(k) || byWG.set(k, []).get(k)).push(p); });
+      const secs = [...byWG.keys()].filter(Boolean).map(k => all.find(w => w.id === k)).sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+      const out = secs.map(w => h("div", { class: "proj-sec" },
+        h("div", { class: "proj-sec-h" }, h("button", { class: "proj-sec-t", onclick: () => G?.open(w.id), text: (w.avatar || "👥") + " " + (w.name || "Workgroup") }), h("small", { text: byWG.get(w.id).length + " project" + (byWG.get(w.id).length === 1 ? "" : "s") })),
+        h("div", { class: "proj-grid" }, ...byWG.get(w.id).map(p => pcard(p, i++)))));
+      if (byWG.get("")?.length) out.push(h("div", { class: "proj-sec" }, secs.length ? h("div", { class: "proj-sec-h" }, h("span", { class: "proj-sec-t", text: "📁 Not in a workgroup" })) : null,
+        h("div", { class: "proj-grid" }, ...byWG.get("").map(p => pcard(p, i++)))));
+      return h("div", { class: "proj-secs" }, ...out);
     }
     async function newProject() {
       if (Apps.Groups?.create) return Apps.Groups.create({ type: "project" }); // projects are workgroups now

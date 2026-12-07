@@ -260,3 +260,11 @@ body.no-motion .dots { animation: none; }
 }
 :root[data-theme="light"][data-wall-kind="space"] #sidebar,
 :root[data-theme="light"][data-wall-kind="space"] #main { background: rgba(255, 255, 255, max(.8, var(--ga))); }
+
+/* checkboxes and radios: one size and colour everywhere, centred on their text */
+input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; flex-shrink: 0; vertical-align: middle; cursor: pointer; }
+input[type=checkbox]:disabled, input[type=radio]:disabled { cursor: default; opacity: .6; }
+/* form rows (label above its control) holding a checkbox: box first, on the same line as its label */
+.f-row:has(> input[type=checkbox]), .f-row:has(> input[type=radio]) { flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: 10px; color: var(--text); font-weight: 400; cursor: pointer; }
+/* a plain label that starts with a checkbox: keep the box and the text on one centred line */
+:where(label:has(> input[type=checkbox]:first-child, > input[type=radio]:first-child)) { display: inline-flex; align-items: center; gap: 8px; }

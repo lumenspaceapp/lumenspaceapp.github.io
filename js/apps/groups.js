@@ -2,6 +2,7 @@
    A workgroup is a `projects` doc: name, desc, color, avatar, type (project|group|scrum), privacy (open|closed|secret), owner,
    moderators, members, requests (join requests), start, finish, chat (channels id), folder (folders id), archived,
    sprints [{ id, name, start, finish, goal, status, completedPoints, completedAt }], epics [{ id, name, color }].
+   Projects live inside workgroups: a project/scrum doc may have `parent` = the id of a workgroup (type group).
    Tasks keep `project`; Scrum adds `sprint`, `points`, `epic`, `rank` to tasks. Old projects (no members) are open to everyone. */
 (function () {
   const { h, esc } = UI;
@@ -11,9 +12,9 @@
   const QUICK = ["🚀", "📁", "💡", "🎯", "🛠️", "📣", "🎨", "📊", "🧪", "💼", "🌱", "🏆"];
   const POINTS = [0, 1, 2, 3, 5, 8, 13];
   const STATUS = [["todo", "To do", "gray"], ["doing", "In progress", "blue"], ["review", "Review", "purple"], ["done", "Done", "green"]];
-  const TABS = [["feed", "📰 Feed"], ["tasks", "✅ Tasks"], ["scrum", "🏃 Scrum"], ["calendar", "📅 Calendar"], ["drive", "🗂️ Drive"], ["members", "👥 Members"], ["about", "ℹ️ About"]];
-  const GATED = new Set(["feed", "tasks", "scrum", "calendar", "drive"]);
-  const DEPS = { feed: ["feed", "files"], tasks: ["tasks"], scrum: ["tasks"], calendar: ["events", "tasks"], drive: ["files", "folders"], members: [], about: ["tasks"] };
+  const TABS = [["feed", "📰 Feed"], ["projects", "📁 Projects"], ["tasks", "✅ Tasks"], ["scrum", "🏃 Scrum"], ["calendar", "📅 Calendar"], ["drive", "🗂️ Drive"], ["members", "👥 Members"], ["about", "ℹ️ About"]];
+  const GATED = new Set(["feed", "projects", "tasks", "scrum", "calendar", "drive"]);
+  const DEPS = { feed: ["feed", "files"], projects: ["tasks"], tasks: ["tasks"], scrum: ["tasks"], calendar: ["events", "tasks"], drive: ["files", "folders"], members: [], about: ["tasks"] };
   const MAX_FILE = 700 * 1024;
   const LINK = (id, tab) => "#/app/groups/" + encodeURIComponent(id) + (tab ? "/" + tab : "");
   const ls = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
@@ -51,6 +52,16 @@
   const avatarOf = p => p.avatar || (TYPES[p.type] || TYPES.project)[0];
   const typeOf = p => TYPES[p.type] ? p.type : "project";
   const ROLE_L = { owner: "Owner", moderator: "Moderator", member: "Member", requested: "Requested" };
+  // guests (Level 4) can read workgroups they're in but never post, comment, add or move tasks
+  const guest = () => { try { return Apps.role?.() === "guest"; } catch { return false; } };
+  const writer = p => !!p && isMember(p) && !p.archived && !guest();
+  const GUEST_NOTE = "Guests can read this workgroup but not post or add tasks";
+  // projects inside workgroups
+  const isWG = p => typeOf(p) === "group";
+  const parentOf = p => (p && p.parent ? Data.get("projects", p.parent) || null : null);
+  const childrenOf = id => Data.list("projects").filter(x => x.parent === id && canSee(x));
+  const workgroups = () => mine().filter(x => isWG(x) && !x.archived);
+  const noun = p => (isWG(p) ? "workgroup" : "project");
 
   /* ---------- tasks helpers ---------- */
   const allTasks = () => Apps.liveTasks ? Apps.liveTasks() : Data.list("tasks").filter(t => !t.deleted && t.kind !== "template");
@@ -160,11 +171,14 @@
     UI.toast(p.archived ? "📂 Restored from the archive" : "🗄 Archived. Find it under Archived");
   }
   async function removeGroup(p) {
-    if (!(await UI.confirm(`Delete “${p.name}”? Its feed posts and group chat are deleted. Tasks stay in Tasks and files stay in Drive.`, "Delete group"))) return;
+    const kids = isWG(p) ? Data.list("projects").filter(x => x.parent === p.id) : [];
+    const more = kids.length ? ` Its ${plural(kids.length, "project")} ${kids.length === 1 ? "stays" : "stay"} and ${kids.length === 1 ? "moves" : "move"} out of the workgroup.` : "";
+    if (!(await UI.confirm(`Delete “${p.name}”? Its feed posts and chat are deleted. Tasks stay in Tasks and files stay in Drive.${more}`, "Delete " + noun(p)))) return;
+    kids.forEach(x => Data.update("projects", x.id, { parent: "" }));
     Data.list("feed").filter(x => x.group === p.id).forEach(x => Data.remove("feed", x.id));
     if (p.chat) Data.remove("channels", p.chat);
     Data.remove("projects", p.id);
-    UI.toast("Workgroup deleted");
+    UI.toast(isWG(p) ? "Workgroup deleted" : "Project deleted");
     if (location.hash.startsWith("#/app/groups/")) location.hash = "#/app/groups";
   }
 
@@ -177,7 +191,7 @@
       const v = {
         name: p.name || preset.name || "", desc: p.desc || preset.desc || "", type: TYPES[p.type || preset.type] ? (p.type || preset.type) : "project",
         avatar: p.avatar || preset.avatar || (p.id ? avatarOf(p) : "🚀"), color: p.color || preset.color || COLORS[0], privacy: p.id ? privacy(p) : (PRIV[preset.privacy] ? preset.privacy : "open"),
-        start: p.start || "", finish: p.finish || "", owner: own0, moderators: mods(p).filter(k => k !== own0),
+        start: p.start || "", finish: p.finish || "", owner: own0, moderators: mods(p).filter(k => k !== own0), parent: p.parent || preset.parent || "",
         members: p.id ? membersOf(p).filter(k => k !== own0 && !mods(p).includes(k)) : (preset.members || []).filter(k => k !== me),
       };
       let done = false;
@@ -186,7 +200,7 @@
       const paintAv = () => { avBtn.textContent = v.avatar; avBtn.style.setProperty("--gc", v.color); };
       avBtn.onclick = () => UI.emojiPicker(avBtn, e => { if (e) { v.avatar = e; paintAv(); } });
       const quick = h("div", { class: "gr-ed-quick" }, ...QUICK.map(e => h("button", { type: "button", text: e, onclick: () => { v.avatar = e; paintAv(); } })));
-      const name = h("input", { class: "menu-input gr-ed-name", placeholder: "Workgroup name", maxlength: 80, value: v.name }); name.oninput = () => (v.name = name.value);
+      const name = h("input", { class: "menu-input gr-ed-name", placeholder: "Name", maxlength: 80, value: v.name }); name.oninput = () => (v.name = name.value);
       const desc = h("textarea", { class: "menu-input f-ta", rows: 3, placeholder: "What is this group about?" }); desc.value = v.desc; desc.oninput = () => (v.desc = desc.value);
       const choices = (map, key) => {
         const box = h("div", { class: "gr-choices" });
@@ -194,11 +208,16 @@
           h("span", { class: "gr-ch-ic", text: ic }), h("b", { text: l }), h("small", { text: sub }))));
         paint(); return box;
       };
+      // projects can sit inside a workgroup
+      const parentSel = h("select", { class: "menu-input" }, h("option", { value: "" }, "— Not in a workgroup —"),
+        ...workgroups().filter(x => x.id !== p.id).map(x => h("option", { value: x.id, selected: v.parent === x.id }, avatarOf(x) + " " + (x.name || "Untitled"))));
+      parentSel.onchange = () => (v.parent = parentSel.value);
+      const parentF = field("Inside workgroup", parentSel);
       const typeBox = choices(scrumOn() || v.type === "scrum" ? TYPES : Object.fromEntries(Object.entries(TYPES).filter(([k]) => k !== "scrum")), "type"), privBox = choices(PRIV, "privacy");
       const colors = h("div", { class: "accents" }, ...COLORS.map(c => h("button", { type: "button", class: v.color === c ? "on" : "", style: { background: c, color: c }, onclick: e => { v.color = c; paintAv(); colors.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
       const dIn = key => { const i = h("input", { type: "date", class: "menu-input", value: v[key] }); i.onchange = () => (v[key] = i.value); return i; };
       const dates = h("div", { class: "gr-ed-row" }, field("Start", dIn("start")), field("Finish", dIn("finish")));
-      function paintDates() { dates.style.display = v.type === "group" ? "none" : ""; }
+      function paintDates() { dates.style.display = v.type === "group" ? "none" : ""; parentF.style.display = v.type === "group" ? "none" : ""; }
       const ownerBtn = h("button", { type: "button", class: "menu-input f-person" });
       const paintOwner = () => ownerBtn.replaceChildren(Apps.avatar(Data.person(v.owner), 20), h("span", { text: Data.person(v.owner).name + (v.owner === me ? " (you)" : "") }));
       const pBtn = (key, ph) => {
@@ -210,11 +229,12 @@
       const modBtn = pBtn("moderators", "Add moderators…"), memBtn = pBtn("members", "Add members…");
       if (isNew || isOwner(p)) ownerBtn.onclick = () => Apps.personPicker(ownerBtn, x => { if (!x) return; v.owner = x.key; v.moderators = v.moderators.filter(k => k !== x.key); v.members = v.members.filter(k => k !== x.key); paintOwner(); modBtn.paint(); memBtn.paint(); });
       else { ownerBtn.disabled = true; ownerBtn.title = "Only the owner can hand the group over"; }
-      const save = h("button", { type: "button", class: "btn primary", text: isNew ? "Create workgroup" : "Save" });
+      const save = h("button", { type: "button", class: "btn primary", text: isNew ? "Create" : "Save" });
       const body = h("div", { class: "gr-ed" },
         h("div", { class: "gr-ed-top" }, avBtn, h("div", { class: "gr-ed-topr" }, name, quick)),
         field("Description", desc),
         field("Type", typeBox),
+        parentF,
         field("Privacy", privBox),
         dates,
         h("div", { class: "gr-ed-row" }, field("Owner", ownerBtn), field("Colour", colors)),
@@ -224,11 +244,12 @@
       name.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); save.click(); } });
       save.onclick = async () => {
         const nm = v.name.trim();
-        if (!nm) { name.focus(); return UI.toast("Give the workgroup a name"); }
+        if (!nm) { name.focus(); return UI.toast("Give it a name"); }
         if (v.type !== "group" && v.start && v.finish && v.finish < v.start) return UI.toast("The finish date is before the start date");
         const moderators = uniq(v.moderators).filter(k => k !== v.owner), members = uniq([v.owner, ...moderators, ...v.members]);
         const rec = { name: nm, desc: v.desc.trim(), type: v.type, avatar: v.avatar, color: v.color, privacy: v.privacy,
-          start: v.type === "group" ? "" : v.start || "", finish: v.type === "group" ? "" : v.finish || "", owner: v.owner, moderators, members };
+          start: v.type === "group" ? "" : v.start || "", finish: v.type === "group" ? "" : v.finish || "", owner: v.owner, moderators, members,
+          parent: v.type === "group" ? "" : v.parent || "" };
         done = true; m.close();
         if (isNew) {
           const id = await Data.add("projects", { ...rec, archived: false, sprints: [], epics: [], requests: [] });
@@ -236,7 +257,8 @@
           const folder = await Data.add("folders", { name: nm, parent: "" });
           await Data.update("projects", id, { chat, folder });
           members.filter(k => k !== me).forEach(k => Data.notify(k, `👥 ${who()} added you to the workgroup <b>${esc(nm)}</b>`, LINK(id), rec.desc));
-          UI.toast("👥 Workgroup created");
+          const par = rec.parent ? Data.get("projects", rec.parent) : null;
+          UI.toast(rec.type === "group" ? "👥 Workgroup created" : par ? `📁 Project created in ${par.name}` : "📁 Project created");
           resolve(id);
         } else {
           const before = isOld(p) ? null : membersOf(p);
@@ -249,7 +271,8 @@
           resolve(p.id);
         }
       };
-      const m = UI.modal(isNew ? "New workgroup" : "Edit workgroup", body, { className: "gr-ed-modal", onClose: () => { if (!done) resolve(null); } });
+      const kind = v.type === "group" ? "workgroup" : "project";
+      const m = UI.modal(isNew ? "New " + kind : "Edit " + kind, body, { className: "gr-ed-modal", onClose: () => { if (!done) resolve(null); } });
       m.el.style.width = "660px";
       paintAv(); paintOwner(); paintDates();
       setTimeout(() => name.focus(), 60);
@@ -257,6 +280,19 @@
   }
 
   /* ---------- small UI bits ---------- */
+  // ⋯ on a card: edit, archive, delete (owner of the group, its moderators, and the workspace owner / admins)
+  function cardMenu(p) {
+    if (!canManage(p) && !isOwner(p)) return null;
+    return h("button", { class: "icon-btn xs gr-card-more", title: "Edit or delete", html: UI.icon("dots"), onclick: e => {
+      e.stopPropagation();
+      UI.menu(e.currentTarget, [
+        canManage(p) ? { label: "Edit " + noun(p), icon: "text", onClick: () => editGroup(p) } : null,
+        isOwner(p) ? { label: p.archived ? "Restore from archive" : "Archive", icon: "restore", onClick: () => archive(p) } : null,
+        isOwner(p) ? { sep: true } : null,
+        isOwner(p) ? { label: "Delete " + noun(p), icon: "trash", danger: true, onClick: () => removeGroup(p) } : null,
+      ], { align: "end" });
+    } });
+  }
   const privBadge = p => { const [ic, l] = PRIV[privacy(p)]; return h("span", { class: "gr-priv", dataset: { p: privacy(p) }, title: PRIV[privacy(p)][2], text: ic + " " + l }); };
   const roleChip = p => { const r = roleOf(p); return r ? h("span", { class: "gr-role", dataset: { r }, text: ROLE_L[r] }) : null; };
   const stTag = t => h("span", { class: "tag", dataset: { tc: st(t.status)[2] }, text: st(t.status)[1] });
@@ -359,8 +395,10 @@
     const seg = h("div", { class: "seg gr-filter" }, ...[["mine", "My groups"], ["all", "All"], ["archived", "Archived"]].map(([k, l]) => h("button", { class: filter === k ? "on" : "", text: l, onclick: e => {
       filter = k; lsSet("lumen-groups-filter", k); seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === e.currentTarget)); draw(); } })));
     const search = h("input", { class: "app-search", placeholder: "Search workgroups…", oninput: e => { q = e.target.value.toLowerCase(); draw(); } });
-    const create = async () => { const id = await editGroup(null); if (id) open(id); };
-    root.append(Apps.header("Workgroups", "👥", "Project spaces with their own feed, tasks, calendar and files", h("button", { class: "btn primary", text: "+ Create", onclick: create })),
+    const create = async () => { const id = await editGroup(null, { type: "group" }); if (id) open(id); };
+    const createProject = async () => { const id = await editGroup(null, { type: "project" }); if (id) open(id); };
+    root.append(Apps.header("Workgroups", "👥", "Team spaces with projects inside, each with its own feed, tasks, calendar and files",
+        guest() ? null : h("button", { class: "btn", text: "+ Project", onclick: createProject }), guest() ? null : h("button", { class: "btn primary", text: "+ Workgroup", onclick: create })),
       reqBox, h("div", { class: "app-toolbar" }, seg, h("span", { class: "grow" }), search), body);
 
     function requests() {
@@ -372,7 +410,8 @@
           h("span", { class: "gr-req-t" }, h("b", { text: Data.person(k).name }), " wants to join ", h("a", { href: LINK(p.id, "members"), text: avatarOf(p) + " " + p.name })),
           h("button", { class: "btn primary", text: "Approve", onclick: () => approve(p, k) }), h("button", { class: "btn", text: "Decline", onclick: () => decline(p, k) })))));
     }
-    function card(p, i) {
+    function card(p, i, showParent) {
+      const kidsN = isWG(p) ? childrenOf(p.id).filter(x => !x.archived).length : 0;
       const s = stats(p.id), ms = membersOf(p), r = roleOf(p), [tIc, tL] = TYPES[typeOf(p)];
       const reqN = (ownerOf(p) === meKey() || mods(p).includes(meKey())) ? (p.requests || []).length : 0;
       const joinBtn = !isMember(p) && !p.archived ? (r === "requested" ? h("button", { class: "btn gr-card-btn", text: "⏳ Requested", onclick: e => { e.stopPropagation(); cancelRequest(p); } })
@@ -380,9 +419,10 @@
       return h("div", { class: "gr-card glass" + (p.archived ? " archived" : ""), style: { "--gc": p.color || COLORS[0], animationDelay: Math.min(i, 14) * 40 + "ms" }, role: "button", tabindex: 0,
         onclick: () => open(p.id), onkeydown: e => { if (e.key === "Enter") open(p.id); } },
         h("div", { class: "gr-card-top" }, h("span", { class: "gr-av", text: avatarOf(p) }),
-          h("div", { class: "gr-card-t" }, h("b", { text: p.name || "Untitled group" }), h("small", { text: `${tIc} ${tL}${p.finish ? " · until " + Apps.fmtDate(p.finish) : ""}` })), privBadge(p)),
+          h("div", { class: "gr-card-t" }, h("b", { text: p.name || "Untitled group" }), h("small", { text: `${tIc} ${tL}${p.finish ? " · until " + Apps.fmtDate(p.finish) : ""}${parentOf(p) && showParent ? " · in " + parentOf(p).name : ""}` })), privBadge(p), cardMenu(p)),
         h("div", { class: "gr-card-desc", text: p.desc || "No description" }),
-        h("div", { class: "gr-card-mid" }, Apps.avatars(ms, 24, 5), h("small", { class: "gr-mute", text: plural(ms.length, "member") }), h("span", { class: "grow" }), roleChip(p),
+        h("div", { class: "gr-card-mid" }, Apps.avatars(ms, 24, 5), h("small", { class: "gr-mute", text: plural(ms.length, "member") }),
+          kidsN ? h("span", { class: "gr-kids", title: "Projects in this workgroup", text: "📁 " + plural(kidsN, "project") }) : null, h("span", { class: "grow" }), roleChip(p),
           reqN ? h("span", { class: "gr-req-n", title: "Join requests", text: "🙋 " + reqN }) : null),
         canRead(p) ? h("div", { class: "progress" }, h("span", { style: { width: s.pct + "%" } })) : null,
         h("div", { class: "gr-card-foot" }, canRead(p) ? h("span", { text: `${plural(s.open, "open task")} · ${s.pct}% done` }) : h("span", { text: "🔒 Members only" }),
@@ -391,13 +431,18 @@
     function draw() {
       requests();
       const me = meKey();
-      const list = mine().filter(p => !q || ((p.name || "") + " " + (p.desc || "")).toLowerCase().includes(q))
+      // projects inside a workgroup show in that workgroup (Projects tab), unless searching
+      const list = mine().filter(p => q ? ((p.name || "") + " " + (p.desc || "")).toLowerCase().includes(q) : !parentOf(p))
         .filter(p => filter === "archived" ? p.archived : !p.archived && (filter === "all" || isMember(p, me)))
         .sort((a, b) => (isMember(b) - isMember(a)) || String(a.name || "").localeCompare(String(b.name || "")));
       if (!list.length) return body.replaceChildren(Apps.empty(filter === "archived" ? "🗄" : "👥",
         q ? "No workgroups match." : filter === "archived" ? "No archived workgroups." : filter === "mine" ? "You're not in any workgroups yet." : "No workgroups yet.",
         filter !== "archived" && !q ? h("button", { class: "btn primary", text: "+ Create a workgroup", onclick: create }) : null));
-      body.replaceChildren(h("div", { class: "gr-grid" }, ...list.map(card)));
+      const wgs = list.filter(isWG), rest = list.filter(p => !isWG(p));
+      body.replaceChildren(...(q ? [h("div", { class: "gr-grid" }, ...list.map((p, i) => card(p, i, true)))] : [
+        wgs.length ? h("div", { class: "gr-sec-h", text: "👥 Workgroups" }) : null, wgs.length ? h("div", { class: "gr-grid" }, ...wgs.map((p, i) => card(p, i))) : null,
+        rest.length ? h("div", { class: "gr-sec-h", text: wgs.length ? "📁 Projects not in a workgroup" : "📁 Projects" }) : null, rest.length ? h("div", { class: "gr-grid" }, ...rest.map((p, i) => card(p, i + wgs.length))) : null,
+      ].filter(Boolean)));
     }
     const offs = [Data.on("projects", draw), Data.on("tasks", draw), Data.on("people", draw)];
     return () => offs.forEach(f => f());
@@ -420,7 +465,7 @@
     }
     function paintTabs() {
       const p = g(), n = membersOf(p).length;
-      const items = TABS.filter(([k]) => k !== "scrum" || (p.type === "scrum" && scrumOn())).map(([k, l]) => [k, k === "members" ? `${l} · ${n}` : l]);
+      const items = TABS.filter(([k]) => (k !== "scrum" || (p.type === "scrum" && scrumOn())) && (k !== "projects" || isWG(p))).map(([k, l]) => [k, k === "members" ? `${l} · ${n}` : l]);
       tabsBox.replaceChildren(Apps.tabs(items, tab, setTab));
       tabsBox.querySelector("button.on")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }
@@ -429,14 +474,16 @@
       const btns = [];
       if (!member && !p.archived) btns.push(r === "requested" ? h("button", { class: "btn", text: "⏳ Requested · Cancel", onclick: () => cancelRequest(p) })
         : h("button", { class: "btn primary", text: privacy(p) === "open" ? "👋 Join" : "🙋 Request to join", onclick: () => join(p) }));
-      if (member && !isOld(p) && (canManage(p) || privacy(p) === "open")) btns.push(h("button", { class: "btn", text: "+ Invite", onclick: e => invite(e.currentTarget, p) }));
+      if (member && !guest() && !isOld(p) && (canManage(p) || privacy(p) === "open")) btns.push(h("button", { class: "btn", text: "+ Invite", onclick: e => invite(e.currentTarget, p) }));
       if (member) btns.push(h("button", { class: "btn", text: "💬 Chat", onclick: () => openChat(p) }), toolOn("chat", "calls") ? h("button", { class: "btn", text: "📹 Video call", onclick: () => videoCall(p) }) : null);
       btns.push(h("button", { class: "icon-btn gr-more", title: "More", html: UI.icon("dots"), onclick: e => moreMenu(e.currentTarget, p) }));
       head.style.setProperty("--gc", p.color || COLORS[0]);
+      const par = parentOf(p);
       head.replaceChildren(
-        h("button", { class: "icon-btn gr-back", title: "All workgroups", text: "‹", onclick: () => { location.hash = "#/app/groups"; } }),
+        h("button", { class: "icon-btn gr-back", title: par ? "Back to " + par.name : "All workgroups", text: "‹", onclick: () => { location.hash = par ? LINK(par.id, "projects") : "#/app/groups"; } }),
         h("span", { class: "gr-av big", text: avatarOf(p) }),
         h("div", { class: "gr-head-t" },
+          par ? h("a", { class: "gr-crumb", href: LINK(par.id, "projects"), text: avatarOf(par) + " " + (par.name || "Workgroup") + " ›" }) : null,
           h("h1", { text: p.name || "Untitled group" }),
           h("div", { class: "gr-head-sub" }, h("span", { class: "gr-type", text: tIc + " " + tL }), privBadge(p), p.archived ? h("span", { class: "gr-priv", text: "🗄 Archived" }) : null, roleChip(p),
             h("button", { class: "gr-head-mem", title: "Members", onclick: () => setTab("members") }, Apps.avatars(ms, 22, 6), h("span", { text: plural(ms.length, "member") })))),
@@ -445,13 +492,13 @@
     function moreMenu(anchor, p) {
       const member = isMember(p);
       UI.menu(anchor, [
-        canManage(p) ? { label: "Edit workgroup", icon: "text", onClick: () => editGroup(p) } : null,
+        canManage(p) ? { label: "Edit " + noun(p), icon: "text", onClick: () => editGroup(p) } : null,
         { label: "Copy link", icon: "link", onClick: () => { const u = location.href.split("#")[0] + LINK(p.id); (navigator.clipboard?.writeText(u) || Promise.reject()).then(() => UI.toast("🔗 Link copied"), () => UI.toast(u)); } },
         member ? { label: "Open the group folder in Drive", icon: "page", onClick: async () => Apps.go("drive", await ensureFolder(p)) } : null,
         isOwner(p) ? { label: p.archived ? "Restore from archive" : "Archive", icon: "restore", onClick: () => archive(p) } : null,
         member && !isOld(p) && ownerOf(p) !== meKey() ? { label: "Leave group", icon: "arrow", onClick: () => leave(p) } : null,
         isOwner(p) ? { sep: true } : null,
-        isOwner(p) ? { label: "Delete workgroup", icon: "trash", danger: true, onClick: () => removeGroup(p) } : null,
+        isOwner(p) ? { label: "Delete " + noun(p), icon: "trash", danger: true, onClick: () => removeGroup(p) } : null,
       ], { align: "end" });
     }
     async function openChat(p) { const ch = await ensureChat(p); if (ch) location.hash = "#/app/chat/" + encodeURIComponent(ch); }
@@ -476,6 +523,7 @@
       mounted = tab === "scrum" && !scrumOn() ? { el: Apps.empty("🔌", "Scrum is switched off in Settings → Tools.") }
         : GATED.has(tab) && !canRead(p) ? { el: gate(p) } : MODS[tab](p, { setTab });
       body.replaceChildren(h("div", { class: "gr-pane" }, mounted.el));
+      if (mounted.off) subOffs.push(mounted.off);
       (DEPS[tab] || []).forEach(col => { let init = true; subOffs.push(Data.on(col, () => { if (!init) later(); })); init = false; });
     }
     const later = () => { clearTimeout(laterT); laterT = setTimeout(() => mounted?.redraw?.(), 40); };
@@ -514,6 +562,7 @@
       const t = ta.value.trim();
       if (busy) return; if (!t && !pend.length) return ta.focus();
       const g = Data.get("projects", id); if (!g || !isMember(g)) return UI.toast("Join the group to post");
+      if (guest()) return UI.toast(GUEST_NOTE);
       busy = true; pub.disabled = true; pub.textContent = pend.length ? "Uploading…" : "Publishing…";
       try {
         const files = pend.length ? await Apps.attach(pend) : [];
@@ -530,12 +579,13 @@
       h("div", { class: "fc-top" }, Apps.avatar(Data.me(), 36), h("div", { class: "fd-main" }, ta)), pendBox,
       h("div", { class: "fc-bar" }, h("button", { type: "button", class: "icon-btn fd-attach", title: "Attach files", text: "📎", onclick: async () => addFiles(await Apps.pickFiles(true)) }), h("span", { class: "grow" }), pub));
     const listEl = h("div", { class: "feed-list" });
+    const guestBox = h("div", { class: "gr-guest-note", text: "👀 " + GUEST_NOTE + "." });
     const expanded = new Set();
 
     function postEl(p, g, i) {
-      const me = meKey(), author = Data.person(p.by), likes = p.likes || [], liked = likes.includes(me), cs = p.comments || [], member = isMember(g);
+      const me = meKey(), author = Data.person(p.by), likes = p.likes || [], liked = likes.includes(me), cs = p.comments || [], member = isMember(g) && !guest();
       const open = expanded.has(p.id), shown = open || cs.length <= 3 ? cs : cs.slice(-3);
-      const cin = h("input", { class: "menu-input fp-cin", placeholder: member ? "Write a comment…  @ to mention" : "Join the group to comment", dataset: { pid: p.id }, disabled: !member });
+      const cin = h("input", { class: "menu-input fp-cin", placeholder: member ? "Write a comment…  @ to mention" : guest() ? "Guests can't comment" : "Join the group to comment", dataset: { pid: p.id }, disabled: !member });
       if (member) Apps.mentionAssist(cin);
       const send = () => {
         const text = cin.value.trim(); if (!text) return;
@@ -578,7 +628,8 @@
     }
     function draw() {
       const g = Data.get("projects", id); if (!g) return;
-      composer.style.display = isMember(g) && !g.archived ? "" : "none";
+      composer.style.display = writer(g) ? "" : "none";
+      guestBox.style.display = guest() && isMember(g) ? "" : "none";
       const posts = Data.list("feed").filter(x => x.group === id).sort((a, b) => !!b.pinned - !!a.pinned || (b.at || 0) - (a.at || 0));
       const typed = {}; let focus = null;
       listEl.querySelectorAll(".fp-cin").forEach(i => { if (i.value) typed[i.dataset.pid] = i.value; if (document.activeElement === i) focus = i.dataset.pid; });
@@ -587,7 +638,7 @@
       first = false;
     }
     draw();
-    return { el: h("div", { class: "app-feed gr-feed" }, composer, listEl), redraw: UI.liveDraw(listEl, draw) };
+    return { el: h("div", { class: "app-feed gr-feed" }, guestBox, composer, listEl), redraw: UI.liveDraw(listEl, draw) };
   }
 
   /* ---------- Tasks tab ---------- */
@@ -610,7 +661,7 @@
         h("div", { class: "b-cards" }, ...items.map(t => taskCard(t, g, opts.points))),
         !items.length ? h("div", { class: "gr-col-empty", text: "Drop tasks here" }) : null,
         opts.onAdd ? h("button", { class: "gr-add", text: "+ Task", onclick: () => opts.onAdd(k) }) : null);
-      dropZone(col, tid => { const t = Data.get("tasks", tid); if (t && (t.status || "todo") !== k) setStatus(t, k); });
+      dropZone(col, tid => { if (guest()) return UI.toast(GUEST_NOTE); const t = Data.get("tasks", tid); if (t && (t.status || "todo") !== k) setStatus(t, k); });
       return col;
     }));
   }
@@ -624,13 +675,13 @@
       view = k; lsSet("lumen-gr-tview", k); seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === e.currentTarget)); draw(); } })));
     const addBtn = h("button", { class: "btn primary", text: "+ Task", onclick: () => newTask({ project: id }) });
     const row = (t, i) => h("div", { class: "gr-trow" + (t.status === "done" ? " done" : ""), style: { animationDelay: Math.min(i, 14) * 25 + "ms" }, onclick: () => openTask(t.id) },
-      h("input", { type: "checkbox", checked: t.status === "done", title: "Mark done", onclick: e => e.stopPropagation(), onchange: e => setStatus(t, e.target.checked ? "done" : "todo") }),
+      h("input", { type: "checkbox", checked: t.status === "done", title: "Mark done", disabled: guest(), onclick: e => e.stopPropagation(), onchange: e => setStatus(t, e.target.checked ? "done" : "todo") }),
       h("span", { class: "gr-tt" }, t.priority === "high" ? "🔥 " : "", t.title || "Untitled task", (t.checklist || []).length ? h("small", { class: "cl-n", text: ` ☑ ${(t.checklist || []).filter(c => c.done).length}/${t.checklist.length}` }) : null),
       stTag(t), h("span", { class: "dl " + due(t), text: t.deadline ? Apps.fmtDate(t.deadline) : "—" }),
       Apps.avatars([t.assignee, ...(t.participants || [])].filter(Boolean), 22, 2));
     function draw() {
       const g = Data.get("projects", id); if (!g) return;
-      addBtn.style.display = isMember(g) && !g.archived ? "" : "none";
+      addBtn.style.display = writer(g) ? "" : "none";
       const me = meKey(), keepX = box.querySelector(".board")?.scrollLeft || 0;
       const list = groupTasks(id).filter(t => (!q || ((t.title || "") + " " + (t.desc || "")).toLowerCase().includes(q)) && (!onlyMine || Apps.isMyTask?.(t, me) || t.assignee === me))
         .sort((a, b) => (a.status === "done") - (b.status === "done") || (a.deadline || "9999").localeCompare(b.deadline || "9999") || (b.at || 0) - (a.at || 0));
@@ -638,8 +689,8 @@
       const sum = h("div", { class: "gr-sum" }, ...[["Open", s.open, ""], ["Overdue", s.overdue, "red"], ["Done", s.done, "green"]].map(([l, n, c]) => h("span", { class: "gr-sum-i", dataset: { c } }, h("b", { text: n }), l)),
         h("div", { class: "progress gr-sum-bar" }, h("span", { style: { width: s.pct + "%" } })), h("small", { text: s.pct + "% done" }));
       let el;
-      if (!list.length) el = Apps.empty("✅", q || onlyMine ? "No tasks match." : "No tasks in this group yet.", isMember(g) && !q ? h("button", { class: "btn primary", text: "+ Task", onclick: () => newTask({ project: id }) }) : null);
-      else if (view === "kanban") el = board(list, g, { points: g.type === "scrum", onAdd: isMember(g) ? k => newTask({ project: id, status: k }) : null });
+      if (!list.length) el = Apps.empty("✅", q || onlyMine ? "No tasks match." : "No tasks in this group yet.", writer(g) && !q ? h("button", { class: "btn primary", text: "+ Task", onclick: () => newTask({ project: id }) }) : null);
+      else if (view === "kanban") el = board(list, g, { points: g.type === "scrum", onAdd: writer(g) ? k => newTask({ project: id, status: k }) : null });
       else el = h("div", { class: "gr-tlist glass" }, h("div", { class: "gr-trow head" }, h("span"), h("span", { text: "Task" }), h("span", { text: "Status" }), h("span", { text: "Deadline" }), h("span", { text: "Who" })), ...list.map(row));
       box.replaceChildren(sum, el);
       const b = box.querySelector(".board"); if (b && keepX) b.scrollLeft = keepX;
@@ -788,7 +839,7 @@
       return el;
     }
     function planView(g) {
-      const member = isMember(g), tasks = groupTasks(id), known = new Set((g.sprints || []).map(s => s.id));
+      const member = writer(g), tasks = groupTasks(id), known = new Set((g.sprints || []).map(s => s.id));
       const inEpic = t => !epicF || t.epic === epicF;
       const sprints = (g.sprints || []).filter(s => s.status !== "done").sort((a, b) => (b.status === "active") - (a.status === "active") || (a.start || "9").localeCompare(b.start || "9"));
       const back = tasks.filter(t => (!t.sprint || !known.has(t.sprint)) && t.status !== "done" && inEpic(t)).sort(byRank);
@@ -807,7 +858,7 @@
       const s = activeSprint(g);
       if (!s) return Apps.empty("🏃", "No sprint is running. Start one from Planning.", h("button", { class: "btn primary", text: "Go to planning", onclick: () => { sub = "plan"; lsSet("lumen-gr-scrum", sub); paintSeg(); draw(true); } }));
       const b = burn(g, s), left = dayDiff(T(), b.days[b.days.length - 1]);
-      const list = b.tasks.filter(t => !epicF || t.epic === epicF).sort(byRank), member = isMember(g);
+      const list = b.tasks.filter(t => !epicF || t.epic === epicF).sort(byRank), member = writer(g);
       const donePts = b.total - b.left;
       return h("div", { class: "gr-sprint" },
         h("div", { class: "gr-sprint-h glass" },
@@ -819,7 +870,7 @@
         h("div", { class: "gr-card-box glass" }, h("div", { class: "td-sec", text: "Burndown" }), burnChart(b, true)));
     }
     function epicsView(g) {
-      const epics = g.epics || [], tasks = groupTasks(id), member = isMember(g);
+      const epics = g.epics || [], tasks = groupTasks(id), member = writer(g);
       if (!epics.length) return Apps.empty("🏷", "Epics group related stories, like “Onboarding” or “Mobile app”.", member ? h("button", { class: "btn primary", text: "+ Epic", onclick: () => editEpic(g) }) : null);
       return h("div", { class: "gr-epics" }, ...epics.map((e, i) => {
         const ts = tasks.filter(t => t.epic === e.id), done = ts.filter(t => t.status === "done"), tp = sumPts(ts), dp = sumPts(done);
@@ -843,7 +894,7 @@
     }
     function draw(reset) {
       const g = Data.get("projects", id); if (!g) return;
-      const member = isMember(g), keepX = reset ? 0 : box.querySelector(".board")?.scrollLeft || 0;
+      const member = writer(g), keepX = reset ? 0 : box.querySelector(".board")?.scrollLeft || 0;
       actions.replaceChildren(...(member ? [sub === "epics" ? h("button", { class: "btn", text: "+ Epic", onclick: () => editEpic(g) }) : h("button", { class: "btn", text: "+ Sprint", onclick: () => editSprint(g) }),
         h("button", { class: "btn primary", text: "+ Task", onclick: () => { const s = activeSprint(g); newTask({ project: id, ...(sub === "board" && s ? { sprint: s.id } : {}), ...(epicF ? { epic: epicF } : {}) }); } })] : []));
       box.replaceChildren(sub === "plan" ? planView(g) : sub === "board" ? boardView(g) : sub === "epics" ? epicsView(g) : reportsView(g));
@@ -864,7 +915,7 @@
     const tkChip = t => h("button", { class: "cal-chip gr-tk" + (t.status === "done" ? " done" : ""), style: { "--c": "var(--c-orange)" }, title: "Task deadline: " + (t.title || ""), onclick: e => { e.stopPropagation(); openTask(t.id); } }, "✅ " + (t.title || "Task"));
     function draw() {
       const g = Data.get("projects", id); if (!g) return;
-      const member = isMember(g) && !g.archived;
+      const member = writer(g);
       const [y, m] = month.split("-").map(Number), first = month + "-01", start = weekStartOf(first), dim = new Date(y, m, 0).getDate();
       const weeks = Math.ceil((dayDiff(start, first) + dim) / 7), end = Apps.addDays(start, weeks * 7 - 1);
       const occ = (Apps.eventsBetween ? Apps.eventsBetween(start, Apps.addDays(T() > end ? T() : end, 60)) : []).filter(o => o.ev && o.ev.project === id);
@@ -1025,7 +1076,40 @@
     return { el: box, redraw: draw };
   }
 
-  const MODS = { feed: feedMod, tasks: tasksMod, scrum: scrumMod, calendar: calMod, drive: driveMod, members: membersMod, about: aboutMod };
+  /* ---------- Projects tab (workgroups): the projects inside this workgroup ---------- */
+  function projectsMod(p0) {
+    const id = p0.id, box = h("div");
+    const add = h("button", { class: "btn primary", text: "+ New project", onclick: async () => {
+      const g = Data.get("projects", id); if (!g) return;
+      const nid = await editGroup(null, { type: "project", parent: id, members: membersOf(g), privacy: privacy(g) === "secret" ? "secret" : "open", color: g.color });
+      if (nid) open(nid);
+    } });
+    function draw() {
+      const g = Data.get("projects", id); if (!g) return;
+      add.style.display = writer(g) ? "" : "none";
+      const kids = childrenOf(id).sort((a, b) => !!a.archived - !!b.archived || String(a.name || "").localeCompare(String(b.name || "")));
+      box.replaceChildren(kids.length ? h("div", { class: "gr-grid" }, ...kids.map((x, i) => projectCard(x, i)))
+        : Apps.empty("📁", "No projects in this workgroup yet.", writer(g) ? h("button", { class: "btn primary", text: "+ New project", onclick: () => add.click() }) : null));
+    }
+    draw();
+    const off = Data.on("projects", () => draw());
+    return { el: h("div", { class: "gr-projects" }, h("div", { class: "app-toolbar" }, h("div", { class: "app-sub", text: "Projects inside this workgroup. Each has its own tasks, feed, calendar and files." }), h("span", { class: "grow" }), add), box),
+      redraw: draw, off };
+  }
+  // a project card for the Projects tab (same look as the list cards)
+  function projectCard(p, i) {
+    const s = stats(p.id), ms = membersOf(p), [tIc, tL] = TYPES[typeOf(p)];
+    return h("div", { class: "gr-card glass" + (p.archived ? " archived" : ""), style: { "--gc": p.color || COLORS[0], animationDelay: Math.min(i, 14) * 40 + "ms" }, role: "button", tabindex: 0,
+      onclick: () => open(p.id), onkeydown: e => { if (e.key === "Enter") open(p.id); } },
+      h("div", { class: "gr-card-top" }, h("span", { class: "gr-av", text: avatarOf(p) }),
+        h("div", { class: "gr-card-t" }, h("b", { text: p.name || "Untitled project" }), h("small", { text: `${tIc} ${tL}${p.finish ? " · until " + Apps.fmtDate(p.finish) : ""}${p.archived ? " · archived" : ""}` })), privBadge(p), cardMenu(p)),
+      h("div", { class: "gr-card-desc", text: p.desc || "No description" }),
+      h("div", { class: "gr-card-mid" }, Apps.avatars(ms, 24, 5), h("small", { class: "gr-mute", text: plural(ms.length, "member") }), h("span", { class: "grow" }), roleChip(p)),
+      canRead(p) ? h("div", { class: "progress" }, h("span", { style: { width: s.pct + "%" } })) : null,
+      h("div", { class: "gr-card-foot" }, canRead(p) ? h("span", { text: `${plural(s.open, "open task")} · ${s.pct}% done` }) : h("span", { text: "🔒 Members only" }),
+        s.overdue && canRead(p) ? h("span", { class: "gr-late", text: `${s.overdue} overdue` }) : null));
+  }
+  const MODS = { projects: projectsMod, feed: feedMod, tasks: tasksMod, scrum: scrumMod, calendar: calMod, drive: driveMod, members: membersMod, about: aboutMod };
 
   /* ---------- app ---------- */
   function open(id, tab) { location.hash = LINK(id, tab); }
@@ -1045,7 +1129,7 @@
 
   Apps.register("groups", { title: "Workgroups", icon: "👥", render });
   Apps.Groups = { open, mine, canSee, canRead, isMember: (p, k) => isMember(p, k || meKey()), roleOf, membersOf, canManage,
-    create: preset => editGroup(null, preset), edit: p => editGroup(p) };
+    create: preset => editGroup(null, preset), edit: p => editGroup(p), remove: p => removeGroup(p), isOwner, workgroups, parentOf, childrenOf, isWG, cardMenu };
   Apps.onWorkspace.add(startBadge);
   setTimeout(startBadge, 0);
 })();

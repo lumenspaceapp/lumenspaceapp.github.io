@@ -254,3 +254,10 @@ html[data-theme="dark"] .g-label { background: color-mix(in srgb, var(--glass-st
 /* Gantt weekend columns follow Settings → Business hours (tasks.js sets --we-bg) */
 .g-inner { --g-we: color-mix(in srgb, var(--hover) 70%, transparent); }
 .g-track { background-image: linear-gradient(90deg, var(--line) 1px, transparent 1px), var(--we-bg, linear-gradient(90deg, transparent calc(var(--px) * 5), var(--g-we) calc(var(--px) * 5))); }
+
+/* Projects tab: one section per workgroup */
+.proj-secs { display: flex; flex-direction: column; gap: 18px; }
+.proj-sec-h { display: flex; align-items: baseline; gap: 8px; margin: 0 4px 10px; }
+.proj-sec-t { font-size: 14px; font-weight: 700; color: var(--text); background: none; padding: 0; }
+button.proj-sec-t:hover { color: var(--accent); }
+.proj-sec-h small { color: var(--muted); font-size: 12px; }

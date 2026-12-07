@@ -37,8 +37,8 @@
     function startCall() {
       const url = `https://meet.jit.si/Lumen-${(window.Cloud?.ws?.id || "local").slice(0, 10)}-general`;
       // only post the call card in #general when this person may post there (Settings → Communications)
-      const gp = window.Prefs ? Prefs.get("comms.generalPost", "all") : "all";
-      const mayPost = gp === "all" || (gp === "admins" ? (Apps.isAdmin?.() ?? true) : (Apps.role?.() ?? "owner") === "owner");
+      const gp = window.Prefs ? Prefs.get("comms.generalPost", "members") : "members";
+      const mayPost = gp === "all" || (gp === "members" ? Apps.role?.() !== "guest" : gp === "admins" ? (Apps.isAdmin?.() ?? true) : (Apps.role?.() ?? "owner") === "owner");
       if (mayPost) Data.add("chat", { channel: "general", kind: "call", url, text: "Video call", reactions: {} });
       open(url, "_blank", "noopener"); UI.toast("📹 Call started, posted in #general");
     }

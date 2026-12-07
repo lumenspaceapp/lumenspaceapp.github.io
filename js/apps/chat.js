@@ -73,10 +73,12 @@
     const a = adminsOf(c);
     return !a.length || a.includes(key || meKey()); // nobody owns it (e.g. #general): anyone can manage it
   }
-  // Settings → Communications: who may post in #general ("all" | "admins" = owner + admins | "owner")
-  const generalRule = () => (window.Prefs ? Prefs.get("comms.generalPost") : "all") || "all";
-  const generalOk = () => { const r = generalRule(); return r === "owner" ? (Apps.role ? Apps.role() === "owner" : true) : r === "admins" ? (Apps.isAdmin?.() ?? true) : true; };
-  const canPost = id => canSee(id) && (kindOf(id) !== "broadcast" || isAdmin(id)) && (id !== "general" || generalOk());
+  // Settings → Communications: who may post in #general ("members" = everyone except guests (default) | "all" | "admins" = owner + admins | "owner")
+  const guestNow = () => { try { return Apps.role?.() === "guest"; } catch { return false; } };
+  const generalRule = () => (window.Prefs ? Prefs.get("comms.generalPost") : "members") || "members";
+  const generalOk = () => { const r = generalRule(); return r === "owner" ? (Apps.role ? Apps.role() === "owner" : true) : r === "admins" ? (Apps.isAdmin?.() ?? true) : r === "all" ? true : !guestNow(); };
+  // guests read workgroup chats but don't write in them
+  const canPost = id => canSee(id) && (kindOf(id) !== "broadcast" || isAdmin(id)) && (id !== "general" || generalOk()) && !(kindOf(id) === "group" && guestNow());
   const callsOn = () => !window.Prefs || Prefs.tool("chat", "calls");
   const previewsOn = () => !window.Prefs || Prefs.get("comms.linkPreviews") !== false;
   const canPin = id => isDM(id) || isAdmin(id);
@@ -614,7 +616,7 @@
     async function addFiles(files) {
       files = [...(files || [])].filter(Boolean);
       if (!files.length) return;
-      if (!canPost(active)) return UI.toast("Only admins can post here");
+      if (!canPost(active)) return UI.toast(guestNow() ? "Guests can read this chat but not post" : "Only admins can post here");
       if (editing) cancelEdit();
       const ch = active;
       uploading++; paintAtts();
@@ -665,7 +667,7 @@
         return;
       }
       if (!text && !pending.length) return;
-      if (!canPost(active)) return UI.toast("Only admins can post here");
+      if (!canPost(active)) return UI.toast(guestNow() ? "Guests can read this chat but not post" : "Only admins can post here");
       const fields = { channel: active, text, reactions: {} };
       if (pending.length) fields.files = pending;
       if (replyTo) fields.replyTo = replyTo;
@@ -958,7 +960,7 @@
     };
   }
 
-  Apps.register("chat", { title: "Chat & Calls", icon: "💬", render });
+  Apps.register("chat", { title: window.FEATURES?.calls === false ? "Chat" : "Chat & Calls", icon: "💬", render });
   Apps.onWorkspace.add(startBadge);
   setTimeout(startBadge, 0);
 

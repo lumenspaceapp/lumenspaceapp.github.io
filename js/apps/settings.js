@@ -87,7 +87,7 @@
     crm: [["products", "Products"], ["estimates", "Estimates"], ["invoices", "Invoices"], ["forms", "Web forms"], ["smart", "Smart processes"], ["analytics", "Reports"]],
     company: [["structure", "Company structure"], ["absence", "Absence chart"], ["worktime", "Working time"], ["schedules", "Work schedules"], ["reports", "Work reports"], ["meetings", "Meetings & briefings"]],
     automation: [["rules", "Automation rules"], ["approvals", "Approvals"], ["rpa", "RPA"], ["lists", "Lists"]],
-    chat: [["calls", "Video calls"]], feed: [["polls", "Polls"], ["appreciation", "Appreciation"]], drive: [["versions", "File versions"]], calendar: [["rooms", "Meeting rooms"]],
+    chat: window.FEATURES?.calls === false ? [] : [["calls", "Video calls"]], feed: [["polls", "Polls"], ["appreciation", "Appreciation"]], drive: [["versions", "File versions"]], calendar: [["rooms", "Meeting rooms"]],
   };
   const PHONE_CODES = [["+1", "US / Canada"], ["+44", "United Kingdom"], ["+91", "India"], ["+971", "UAE"], ["+61", "Australia"], ["+64", "New Zealand"], ["+49", "Germany"], ["+33", "France"],
     ["+34", "Spain"], ["+39", "Italy"], ["+31", "Netherlands"], ["+41", "Switzerland"], ["+46", "Sweden"], ["+48", "Poland"], ["+353", "Ireland"], ["+90", "Turkey"], ["+7", "Russia / Kazakhstan"],
@@ -358,7 +358,7 @@
         row("Like button text", "Try “Like”, “👍” or “Kudos”", h("div", { class: "st-inline" }, likeIn, like)),
         h("div", { class: "st-chips" }, ...["Like", "👍", "Kudos", "❤️", "Agree", "🎉"].map(x => h("button", { type: "button", class: "chip-btn", text: x, onclick: () => { likeIn.value = x; like.querySelector(".st-like-t").textContent = x; wsSave("comms", { likeText: x }); } }))))),
       card("Chats", "", lockable(
-        row("Who can post in #general", "", seg([["all", "Everyone"], ["admins", "Admins"], ["owner", "Owner"]], c.generalPost, v => wsSave("comms", { generalPost: v }))),
+        row("Who can post in #general", "Guests can always read it", seg([["members", "Everyone except guests"], ["all", "Everyone"], ["admins", "Admins"], ["owner", "Owner"]], c.generalPost || "members", v => wsSave("comms", { generalPost: v }))),
         row("Post a notice when someone joins or is removed", "A short message in #general", sw(c.announceJoins !== false, v => wsSave("comms", { announceJoins: v }))),
         row("Rich link previews", "Show a preview card for links in messages", sw(c.linkPreviews !== false, v => wsSave("comms", { linkPreviews: v }))))),
       card("Drive", "", lockable(

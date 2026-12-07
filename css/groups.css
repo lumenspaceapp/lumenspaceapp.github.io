@@ -314,3 +314,13 @@ button.gr-epic:not(:disabled):hover { filter: brightness(1.08); }
 
 /* weekends from Settings → Business hours */
 .gr-cal-grid .cal-day.we:not(.other) { background: color-mix(in srgb, var(--hover) 55%, transparent); }
+
+/* workgroups → projects */
+.gr-sec-h { font-size: 13px; font-weight: 700; letter-spacing: .3px; color: var(--muted); margin: 18px 4px 10px; }
+.gr-sec-h:first-child { margin-top: 4px; }
+.gr-kids { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: color-mix(in srgb, var(--gc, var(--accent)) 14%, transparent); color: var(--text); }
+.gr-card-more { margin-left: 2px; opacity: .65; } .gr-card:hover .gr-card-more { opacity: 1; }
+.gr-crumb { display: inline-block; font-size: 12.5px; font-weight: 600; color: var(--muted); text-decoration: none; margin-bottom: 2px; }
+.gr-crumb:hover { color: var(--accent); }
+.gr-projects .app-toolbar { margin-bottom: 12px; }
+.gr-guest-note { padding: 10px 14px; border-radius: 12px; background: var(--hover); color: var(--muted); font-size: 13px; margin-bottom: 12px; }

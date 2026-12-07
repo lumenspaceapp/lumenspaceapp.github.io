@@ -4,7 +4,7 @@
    Workspace (Prefs.ws()) — schema in docs/BUILD-BRIEF.md "Settings":
      tools   { [app]: { on: bool, features: { [feature]: bool } } }      apps / sub-features switched on or off
      brand   { logo, theme, accent, mode }                                default look for everyone
-     comms   { feedBroadcast, feedDefaultAll, likeText, generalPost, announceJoins, linkPreviews, driveVersions }
+     comms   { feedBroadcast, feedDefaultAll, likeText, generalPost (members|all|admins|owner), announceJoins, linkPreviews, driveVersions }
      people  { nameFormat, phoneCountry, showBirthYear, invite, inviteDomains, announceNew }
      hours   { start, end, weekend: [0-6], weekStart: 0|1|6, holidays: [{ date, name }] }
      region  { timezone, dateFormat, time24, currency, language }
@@ -16,7 +16,7 @@
   const DEFAULTS = {
     tools: {},
     brand: { logo: "", theme: "aurora", accent: "", mode: "" },
-    comms: { feedBroadcast: "all", feedDefaultAll: true, likeText: "Like", generalPost: "all", announceJoins: true, linkPreviews: true, driveVersions: 5 },
+    comms: { feedBroadcast: "all", feedDefaultAll: true, likeText: "Like", generalPost: "members", announceJoins: true, linkPreviews: true, driveVersions: 5 },
     people: { nameFormat: "first_last", phoneCountry: "", showBirthYear: true, invite: "managers", inviteDomains: [], announceNew: { chat: true, feed: false } },
     hours: { start: "09:00", end: "18:00", weekend: [0, 6], weekStart: 1, holidays: [] },
     region: { timezone: "", dateFormat: "auto", time24: false, currency: "", language: "en" },
@@ -40,6 +40,7 @@
     set(patch) { return Data.update("settings", "workspace", patch); },
     // is an app (or one of its features) switched on? (default: on)
     tool(app, feature) {
+      if (app === "chat" && feature === "calls" && window.FEATURES?.calls === false) return false; // video calls are switched off for now (js/features.js)
       const t = (Prefs.ws().tools || {})[app] || {};
       if (t.on === false) return false;
       return feature ? (t.features || {})[feature] !== false : true;
