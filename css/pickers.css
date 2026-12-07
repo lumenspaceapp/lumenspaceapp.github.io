@@ -1,0 +1,84 @@
+/* Lumen's own dropdown, time and date pickers (js/pickers.js) and the look of the fields that open them */
+
+/* ---------- the fields ---------- */
+select:not([multiple]):not([size]) {
+  -webkit-appearance: none; appearance: none; cursor: pointer;
+  /* a chevron drawn in the text colour (works in light and dark) */
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%) !important;
+  background-position: calc(100% - 16px) calc(50% + 1px), calc(100% - 11px) calc(50% + 1px) !important;
+  background-size: 5px 5px, 5px 5px !important; background-repeat: no-repeat !important;
+  padding-right: 30px !important; text-overflow: ellipsis;
+}
+select:not([multiple]):not([size]):hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+select.pk-open, input.pk-open { border-color: var(--accent) !important; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent) !important; }
+select option { background: var(--bg, #fff); color: var(--text); }
+
+/* time and date: our icon instead of the browser's */
+input[type=time], input[type=date] { cursor: pointer; padding-right: 34px !important; background-repeat: no-repeat !important; background-position: right 10px center !important; background-size: 16px 16px !important; }
+input[type=time] { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c78a0' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E") !important; }
+input[type=date] { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c78a0' stroke-width='2' stroke-linecap='round'%3E%3Crect x='3.5' y='5' width='17' height='15' rx='3'/%3E%3Cpath d='M3.5 10h17M8 3v4M16 3v4'/%3E%3C/svg%3E") !important; }
+[data-theme="dark"] input[type=time] { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b3afd6' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E") !important; }
+[data-theme="dark"] input[type=date] { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b3afd6' stroke-width='2' stroke-linecap='round'%3E%3Crect x='3.5' y='5' width='17' height='15' rx='3'/%3E%3Cpath d='M3.5 10h17M8 3v4M16 3v4'/%3E%3C/svg%3E") !important; }
+input[type=time]::-webkit-calendar-picker-indicator, input[type=date]::-webkit-calendar-picker-indicator { display: none; }
+input[type=time]::-webkit-datetime-edit-fields-wrapper, input[type=date]::-webkit-datetime-edit-fields-wrapper { padding: 0; }
+@media (pointer: coarse) { /* phones keep the native pickers and their icons */
+  input[type=time], input[type=date] { background-image: none !important; padding-right: 12px !important; }
+  input[type=time]::-webkit-calendar-picker-indicator, input[type=date]::-webkit-calendar-picker-indicator { display: block; }
+}
+
+/* ---------- the popovers ---------- */
+.pk-pop { position: fixed; z-index: 10050; border-radius: 14px; padding: 6px; box-shadow: 0 18px 50px -12px rgba(30, 20, 80, .35), 0 4px 14px rgba(30, 20, 80, .12);
+  border: 1px solid var(--line); overflow: auto; animation: pkIn .16s var(--ease, ease-out) both; transform-origin: top center; }
+.pk-pop.up { transform-origin: bottom center; }
+.pk-pop.out { animation: pkOut .14s ease-in both; pointer-events: none; }
+@keyframes pkIn { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes pkOut { to { opacity: 0; transform: translateY(-3px) scale(.98); } }
+[data-theme="dark"] .pk-pop { box-shadow: 0 18px 50px -10px rgba(0, 0, 0, .7); }
+
+/* dropdown list */
+.pk-list { max-height: 320px; min-width: 160px; display: flex; flex-direction: column; gap: 1px; }
+.pk-opt { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; border-radius: 9px; font: inherit; font-size: 14px; color: var(--text); background: none; border: 0; cursor: pointer; white-space: nowrap; }
+.pk-opt.in { padding-left: 18px; }
+.pk-opt.act { background: var(--hover); }
+.pk-opt.on { font-weight: 600; color: var(--accent); }
+.pk-opt.on.act { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.pk-opt:disabled { opacity: .45; cursor: default; }
+.pk-opt-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pk-check { width: 14px; text-align: center; font-weight: 800; color: var(--accent); flex: none; }
+.pk-grp { font-size: 11.5px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); padding: 8px 10px 4px; }
+
+/* shared head / foot */
+.pk-head { display: flex; align-items: center; gap: 8px; padding: 6px 6px 8px; }
+.pk-head b { flex: 1; text-align: center; font-size: 14.5px; }
+.pk-foot { display: flex; align-items: center; gap: 4px; padding: 8px 4px 2px; border-top: 1px solid var(--line); margin-top: 6px; }
+.pk-foot .grow { flex: 1; }
+.pk-link { background: none; border: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--accent); padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.pk-link:hover { background: var(--hover); }
+.pk-done { padding: 6px 14px; font-size: 13px; }
+.pk-ic { font-size: 15px; }
+
+/* time */
+.pk-time { width: 248px; }
+.pk-time-now { font-variant-numeric: tabular-nums; font-size: 18px !important; text-align: left !important; }
+.pk-cols { display: flex; gap: 4px; height: 216px; }
+.pk-col { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 2px; scrollbar-width: none; scroll-behavior: smooth;
+  -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); }
+.pk-col::-webkit-scrollbar { display: none; }
+.pk-cols { padding: 6px 0; }
+.pk-cell { flex: none; padding: 7px 0; border-radius: 9px; border: 0; background: none; font: inherit; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--text); cursor: pointer; }
+.pk-cell:hover { background: var(--hover); }
+.pk-cell.on { background: var(--accent); color: #fff; font-weight: 700; box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--accent) 70%, transparent); }
+
+/* date */
+.pk-date { width: 284px; }
+.pk-nav { width: 32px; height: 32px; border-radius: 9px; border: 0; background: none; font-size: 20px; line-height: 1; color: var(--text); cursor: pointer; }
+.pk-nav:hover { background: var(--hover); }
+.pk-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; padding: 0 2px; }
+.pk-wd { text-align: center; font-size: 11.5px; font-weight: 700; color: var(--muted); padding: 4px 0 6px; }
+.pk-day { aspect-ratio: 1; border: 0; border-radius: 10px; background: none; font: inherit; font-size: 13.5px; font-variant-numeric: tabular-nums; color: var(--text); cursor: pointer; }
+.pk-day:hover { background: var(--hover); }
+.pk-day.other { color: var(--faint); }
+.pk-day.today { box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 700; color: var(--accent); }
+.pk-day.foc { background: var(--hover); }
+.pk-day.on { background: var(--accent); color: #fff; font-weight: 700; box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--accent) 70%, transparent); }
+.pk-day:disabled { opacity: .3; cursor: default; background: none; }
