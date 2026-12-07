@@ -6,7 +6,7 @@
   const Onboarding = { active: false };
   const PAGES = () => window.FEATURES?.pages !== false;
   // the team apps shown in the preview while pages are switched off
-  const APPS = [["🏠", "Home"], ["✅", "Tasks & Projects"], ["💬", "Chat & Calls"], ["📰", "Feed"], ["📅", "Calendar"], ["💼", "CRM"], ["🏢", "Company & HR"], ["📁", "Drive"], ["⚡", "Automation"]];
+  const APPS = [["🏠", "Home"], ["✅", "Tasks & Projects"], ["💬", "Chat"], ["📰", "Feed"], ["📅", "Calendar"], ["💼", "CRM"], ["🏢", "Company & HR"], ["📁", "Drive"], ["⚡", "Automation"]];
 
   /* opts: { accountStep, user, onGoogle(): Promise<"continue"|"done"|false>, build(answers): Promise } */
   function show(opts) {
@@ -19,7 +19,10 @@
         h("button", { class: "icon-btn ob-x", title: "Skip setup", html: UI.icon("x"), onclick: () => finish(null) }), dots, stage);
       const wrap = h("div", { class: "ob" }, h("div", { class: "ob-glow" }), card);
       document.getElementById("layer").append(wrap);
-      const steps = [...(opts.accountStep ? [welcome] : []), useStep, ...(PAGES() ? [picksStep] : []), styleStep];
+      // the business step needs a signed-in user (the website is read by the Lumen worker) and is for team workspaces
+      const bizOn = () => !!(window.Business && window.Cloud?.user && !PAGES());
+      a.biz = { type: "general" };
+      const steps = [...(opts.accountStep ? [welcome] : []), useStep, ...(PAGES() ? [picksStep] : []), ...(window.Business && !PAGES() ? [bizStep] : []), styleStep];
       let at = -1, done = false;
 
       function finish(val) {
@@ -27,8 +30,9 @@
         if (!val) App.applySettings?.(); // undo the live theme/accent preview when skipped
         wrap.classList.add("out"); setTimeout(() => wrap.remove(), 450); resolve(val);
       }
+      let lastBack = false;
       function go(i, back) {
-        at = i;
+        at = i; lastBack = !!back;
         dots.innerHTML = ""; steps.forEach((_, j) => dots.append(h("span", { class: j === at ? "on" : j < at ? "past" : "" })));
         const old = stage.firstElementChild;
         const next = h("div", { class: "ob-step" + (back ? " back" : "") }, steps[i]());
@@ -82,6 +86,20 @@
           })];
       }
 
+      /* step: your business → which apps the workspace gets */
+      function bizStep() {
+        if (!bizOn()) { const back = lastBack; setTimeout(() => go(back ? at - 1 : at + 1, back), 0); return [h("div")]; }
+        const pk = Business.picker(a.biz, s => { if (s.name && (!a.wsName || a.wsNameAuto)) { a.wsName = s.name.slice(0, 60); a.wsNameAuto = true; } });
+        return [h("h2", { text: "What does your business do?" }),
+          h("p", { class: "ob-sub", text: "Add your company website and we'll set up the right apps for your kind of business. You can switch apps on or off anytime in Settings → Tools." }),
+          h("label", { class: "ob-label", text: "Company website (optional)" }), pk,
+          nav("Continue", async () => {
+            // typed an address but didn't read it yet: read it first
+            if (a.biz.website && !a.biz.site) { await pk.read(); if (!a.biz.site) return; }
+            go(at + 1);
+          })];
+      }
+
       /* step: what for */
       function picksStep() {
         const u = Templates.USES[a.use];
@@ -99,24 +117,33 @@
           grid, count, nav("Continue", () => { if (!a.picks.length) return count.classList.add("shake"), setTimeout(() => count.classList.remove("shake"), 500); go(at + 1); })];
       }
 
+      // the apps shown in the preview: the core ones plus what the business step picked
+      function previewApps() {
+        if (!window.Business || !a.biz?.apps) return APPS;
+        const keep = new Set([...Business.CORE, ...a.biz.apps]);
+        return [["🏠", "Home"], ...[...Business.CORE, ...Business.OPTIONAL].filter(k => keep.has(k) && Apps.reg?.[k]).map(k => [Apps.reg[k].icon, Apps.reg[k].title])];
+      }
       /* step: make it yours + live preview */
       function styleStep() {
         const first = (a.name || "").trim().split(" ")[0];
         if (!a.wsName) a.wsName = a.use === "team" ? "Team Workspace" : a.use === "school" ? "School" : first ? `${first}'s Workspace` : "My Workspace";
+        // brand colour from the website, if they chose to use it
+        if (a.biz?.brand?.use && a.biz.brand.accent && !a.accentPicked) { a.accent = a.biz.brand.accent; document.documentElement.style.setProperty("--accent", a.accent); }
         const prevName = h("b", { text: a.wsName }), prevLogo = h("span", { class: "ob-prev-logo", text: a.icon });
         const ws = h("input", { class: "ob-input", value: a.wsName });
         ws.addEventListener("input", () => { a.wsName = ws.value; prevName.textContent = ws.value || "Untitled"; });
         const icons = h("div", { class: "ob-icons" }, ...ICONS.map(ic => h("button", { class: a.icon === ic ? "on" : "", text: ic, onclick: e => {
           a.icon = ic; prevLogo.textContent = ic; icons.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
-        const accents = h("div", { class: "accents" }, ...ACCENTS.map(c => h("button", { class: a.accent === c ? "on" : "", style: { background: c, color: c }, onclick: e => {
-          a.accent = c; document.documentElement.style.setProperty("--accent", c); accents.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
+        const accentList = a.accent && !ACCENTS.includes(a.accent) ? [a.accent, ...ACCENTS] : ACCENTS;
+        const accents = h("div", { class: "accents" }, ...accentList.map(c => h("button", { class: a.accent === c ? "on" : "", style: { background: c, color: c }, onclick: e => {
+          a.accent = c; a.accentPicked = true; document.documentElement.style.setProperty("--accent", c); accents.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
         const theme = h("div", { class: "seg" }, ...[["light", "☀️ Light"], ["dark", "🌙 Dark"]].map(([v, l]) => h("button", { class: a.theme === v ? "on" : "", text: l, onclick: e => {
           a.theme = v; document.documentElement.dataset.theme = v; theme.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
         const preview = h("div", { class: "ob-prev glass" },
           h("div", { class: "ob-prev-head" }, prevLogo, prevName),
           ...(PAGES() ? [h("div", { class: "ob-prev-row on" }, "👋 Getting Started"),
             ...a.picks.map((k, i) => h("div", { class: "ob-prev-row", style: { animationDelay: 80 + i * 60 + "ms" } }, `${Templates.CATALOG[k].icon} ${Templates.CATALOG[k].label}`))]
-            : APPS.map(([ic, t], i) => h("div", { class: "ob-prev-row" + (i ? "" : " on"), style: { animationDelay: 80 + i * 50 + "ms" } }, `${ic} ${t}`))));
+            : previewApps().map(([ic, t], i) => h("div", { class: "ob-prev-row" + (i ? "" : " on"), style: { animationDelay: 80 + i * 50 + "ms" } }, `${ic} ${t}`))));
         const build = h("button", { class: "btn primary ob-primary", text: "Set up my workspace ✨" });
         build.onclick = () => buildStep();
         return [h("h2", { text: "Make it yours" }),
@@ -134,7 +161,7 @@
       async function buildStep() {
         dots.style.visibility = "hidden"; card.querySelector(".ob-x").style.display = "none";
         const items = PAGES() ? ["Creating your workspace", "Adding Getting Started", ...a.picks.map(k => "Setting up " + Templates.CATALOG[k].label), "Applying your style"]
-          : ["Creating your workspace", "Setting up tasks, chat and calendar", "Setting up CRM, HR and Drive", "Applying your style"];
+          : ["Creating your workspace", "Setting up tasks, chat and calendar", a.biz?.type && a.biz.type !== "general" && window.Business ? "Picking apps for " + Business.PROFILES[a.biz.type][0].toLowerCase() : "Setting up CRM, HR and Drive", "Applying your style"];
         const list = h("div", { class: "ob-build" }, ...items.map(t => h("div", { class: "ob-bi" }, h("span", { class: "ob-spin" }), h("span", { text: t }))));
         const old = stage.firstElementChild; old?.classList.add("leave"); setTimeout(() => old?.remove(), 320);
         stage.append(h("div", { class: "ob-step" }, h("h2", { text: "Building your workspace…" }), list));
@@ -170,6 +197,15 @@
     Store.save(true);
   }
 
+  // once the new cloud workspace is open, switch its apps to match the business (Business.apply) and keep the website
+  async function applyBusiness(a) {
+    if (!window.Business || !a?.biz || (!a.biz.site && (!a.biz.type || a.biz.type === "general") && !a.biz.website)) return;
+    for (let i = 0; i < 60 && !(window.Cloud?.ws && Cloud.fs?.ref()); i++) await new Promise(r => setTimeout(r, 250));
+    if (!window.Cloud?.ws) return;
+    try { await Business.apply({ type: a.biz.type, apps: a.biz.apps, website: a.biz.website, name: a.biz.name, brand: a.biz.brand?.use ? a.biz.brand : null }); }
+    catch (e) { console.warn("business setup", e); }
+  }
+
   /* First visit on this browser: offer an account, then build (cloud if signed in, else local) */
   Onboarding.firstRun = async () => {
     for (let i = 0; i < 30 && !window.Cloud; i++) await new Promise(r => setTimeout(r, 100));
@@ -189,7 +225,7 @@
         build: async a => {
           applyLook(a);
           const st = Templates.build(a);
-          if (window.Cloud?.user) await Cloud.createFrom(a.wsName, st, a.icon);
+          if (window.Cloud?.user) { await Cloud.createFrom(a.wsName, st, a.icon); await applyBusiness(a); }
           else { Store.local.settings.wsName = a.wsName; Store.local.settings.wsIcon = a.icon; Store.importAll(JSON.stringify(st)); App.onWorkspaceChange(st.root[0]); }
         },
       });
@@ -203,7 +239,7 @@
     Onboarding.active = true;
     localStorage.setItem("lumen-onboarded-" + user.uid, "1");
     try {
-      const res = await show({ accountStep: false, user, build: async a => { applyLook(a); await Cloud.createFrom(a.wsName, Templates.build(a), a.icon); } });
+      const res = await show({ accountStep: false, user, build: async a => { applyLook(a); await Cloud.createFrom(a.wsName, Templates.build(a), a.icon); await applyBusiness(a); } });
       // sign-in is required and there is no device-only workspace: skipping setup still creates one
       if (!res && opts.force && !Cloud.ws) {
         const first = (user.displayName || "").trim().split(" ")[0];

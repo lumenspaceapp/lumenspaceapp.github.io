@@ -297,7 +297,7 @@
     const t = W().tools || {};
     const apps = Object.keys(Apps.reg).filter(n => n !== "home" && n !== "settings");
     const save = (app, patch) => { const cur = t[app] || {}; wsSave("tools", { [app]: { on: cur.on !== false, features: { ...(cur.features || {}) }, ...patch } }); ctx.redraw(); };
-    return [lockNote(), card("Tools", "Switch whole apps or parts of them off for everyone. Switched-off apps leave the sidebar; nothing is deleted, so you can switch them back on anytime.",
+    return [lockNote(), businessCard(ctx), card("Tools", "Switch whole apps or parts of them off for everyone. Switched-off apps leave the sidebar; nothing is deleted, so you can switch them back on anytime.",
       lockable(h("div", { class: "st-tools" }, ...apps.map(n => {
         const d = Apps.reg[n], cur = t[n] || {}, on = cur.on !== false, feats = FEATURES[n] || [];
         return h("div", { class: "st-tool" + (on ? "" : " off") },
@@ -308,6 +308,27 @@
               h("span", { class: "st-check", text: fon ? "✓" : "" }), l);
           })) : null);
       }))))];
+  }
+
+  // pick the apps from the company website or the type of business (js/business.js)
+  let bizState = null;
+  function businessCard(ctx) {
+    if (!window.Business || !shared()) return null;
+    const cur = W().business || {};
+    if (!bizState) bizState = { website: cur.website || "", type: cur.type || "general", apps: null };
+    if (!bizState.apps) { const t = W().tools || {}; bizState.apps = Business.OPTIONAL.filter(a => (t[a] || {}).on !== false); }
+    const applyBtn = h("button", { type: "button", class: "btn primary", text: "Apply to this workspace", onclick: async () => {
+      if (!admin()) return UI.toast("Only the owner and admins can change apps");
+      const off = Business.OPTIONAL.filter(a => !bizState.apps.includes(a));
+      if (off.length && !(await UI.confirm(`Switch off ${off.map(a => Business.NAMES[a]).join(", ")} for everyone? Nothing is deleted; you can switch them back on below.`, "Apply"))) return;
+      markApply(); await Business.apply({ type: bizState.type, apps: bizState.apps, website: bizState.website, name: bizState.name, brand: bizState.brand?.use ? bizState.brand : null });
+      saved("Workspace set up for your business"); bizState = null; ctx.redraw();
+    } });
+    const markApply = () => { lastWrite = Date.now(); };
+    const p = cur.type && Business.PROFILES[cur.type];
+    return card("Set up for my business", p ? `Set up for ${p[1]} ${p[0].toLowerCase()}${cur.website ? " · " + cur.website.replace(/^https?:\/\//, "").replace(/\/$/, "") : ""}. Read your website again or change the type to pick different apps.`
+      : "Add your company website and Lumen keeps just the apps your kind of business needs. You can fine-tune each app below.",
+      lockable(Business.picker(bizState, () => {}), h("div", { class: "st-card-foot" }, applyBtn)));
   }
 
   /* ---------- 7. My workspace ---------- */
@@ -583,7 +604,7 @@
     { id: "menu", icon: "🧭", title: "Sidebar menu", desc: "Order of the apps in your sidebar and which ones show.", keys: "sidebar menu order reorder hide show apps configure", draw: menu },
     { id: "myregion", icon: "🕐", title: "My language & region", desc: "Your own time zone and date and time format.", keys: "time zone timezone date format time 12 24 hour personal region language", draw: myRegion },
     { group: "Workspace", ws: true },
-    { id: "tools", icon: "🧰", title: "Tools", desc: "Switch apps and their features on or off for everyone.", keys: "tools apps features switch off on enable disable scrum gantt invoices web forms rpa calls polls versions rooms", draw: tools, ws: true },
+    { id: "tools", icon: "🧰", title: "Tools", desc: "Set up apps for your business, and switch apps and their features on or off for everyone.", keys: "tools apps features switch off on enable disable scrum gantt invoices web forms rpa calls polls versions rooms business website company type industry inventory", draw: tools, ws: true },
     { id: "workspace", icon: "🏠", title: "My workspace", desc: "Name, logo, default look and address.", keys: "workspace name rename logo brand default wallpaper accent look address link", draw: workspace, ws: true },
     { id: "comms", icon: "💬", title: "Communications", desc: "Feed, chats and Drive rules.", keys: "feed post all employees like button kudos chat general announce join removed link preview drive versions", draw: comms, ws: true },
     { id: "employees", icon: "🧑‍🤝‍🧑", title: "Employees", desc: "Name format, phone code, invites and welcomes.", keys: "employees name format phone country code birth year invite domains announce new welcome", draw: employees, ws: true },
