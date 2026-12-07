@@ -327,3 +327,22 @@
 .file-chip small { color: var(--muted); flex: none; }
 .file-chip .fc-x { border: 0; background: none; color: var(--muted); font-size: 15px; cursor: pointer; padding: 0 2px; }
 .file-list { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* uploaded photo avatars (Apps.cropPhoto) */
+.avatar.upload { background: #fff; }
+.avatar.upload img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.av-up { display: inline-grid; place-items: center; border-radius: 50%; color: var(--accent); background: var(--accent-soft) !important; border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); }
+.av-opt-up { position: relative; }
+.av-chg { position: absolute; top: 4px; right: 6px; font-size: 10px; font-weight: 700; color: var(--accent); background: var(--glass-strong); padding: 1px 6px; border-radius: 99px; box-shadow: var(--shadow); opacity: 0; transition: opacity .15s; }
+.av-opt-up:hover .av-chg, .av-opt-up:focus-visible .av-chg { opacity: 1; }
+.ph-crop { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.ph-sub { margin: 0; color: var(--muted); font-size: 13px; text-align: center; }
+.ph-view { position: relative; overflow: hidden; border-radius: 18px; background: #111; cursor: grab; touch-action: none; user-select: none; }
+.ph-view.grab { cursor: grabbing; }
+.ph-img { position: absolute; left: 50%; top: 50%; max-width: none; pointer-events: none; }
+.ph-ring { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 999px rgba(10, 8, 30, .55), inset 0 0 0 2px rgba(255, 255, 255, .85); pointer-events: none; }
+.ph-zrow { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 280px; color: var(--muted); font-weight: 700; }
+.ph-zoom { flex: 1; accent-color: var(--accent); width: auto; height: auto; }
+.ph-crop .f-actions { width: 100%; flex-wrap: wrap; gap: 8px; }
+.ob-av-up { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
+.ob-av-cam { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--accent); background: var(--accent-soft); border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); }

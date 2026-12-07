@@ -71,7 +71,14 @@
             a.use = k; cards.querySelectorAll(".ob-use").forEach(b => b.classList.toggle("on", b === e.currentTarget));
           } }, h("span", { class: "ob-use-ic", text: u.icon }), h("b", { text: u.label }), h("span", { text: u.desc }))));
         const photo = opts.user?.photoURL || window.Cloud?.user?.photoURL || "";
-        const avs = h("div", { class: "ob-avs" }, ...[...(photo ? [""] : []), ...Avatars.PRESETS.map(x => x.id)].map(id => {
+        const upBtn = h("button", { type: "button", class: "ob-av-up" + (a.avatar === "img" ? " on" : ""), title: "Upload your photo", onclick: async () => {
+          const data = await Apps.cropPhoto(); if (!data) return;
+          a.avatar = "img"; a.avatarImg = data;
+          upBtn.replaceChildren(Apps.avatar({ name: a.name || "You", avatar: "img", avatarImg: data }, 36));
+          avs.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === upBtn));
+        } }, a.avatar === "img" && a.avatarImg ? Apps.avatar({ name: a.name || "You", avatar: "img", avatarImg: a.avatarImg }, 36)
+          : h("span", { class: "ob-av-cam", html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>' }));
+        const avs = h("div", { class: "ob-avs" }, upBtn, ...[...(photo ? [""] : []), ...Avatars.PRESETS.map(x => x.id)].map(id => {
           const b = h("button", { type: "button", class: a.avatar === id ? "on" : "", title: id ? Avatars.PRESETS.find(x => x.id === id).name : "Your Google photo", onclick: () => { a.avatar = id; avs.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); } },
             Apps.avatar({ name: a.name || "You", photo: id === "" ? photo : "", avatar: id }, 36));
           return b;
@@ -193,7 +200,7 @@
   // apply the chosen look to this device's settings
   function applyLook(a) {
     const s = Store.local.settings;
-    s.accent = a.accent; s.theme = a.theme; s.avatar = a.avatar ?? s.avatar; if (a.avatar != null) s.avatarChosen = true; if (!Store.isCloud) { s.wsName = a.wsName; s.wsIcon = a.icon; }
+    s.accent = a.accent; s.theme = a.theme; s.avatar = a.avatar ?? s.avatar; if (a.avatar != null) s.avatarChosen = true; if (a.avatar === "img" && a.avatarImg) s.avatarImg = a.avatarImg; if (!Store.isCloud) { s.wsName = a.wsName; s.wsIcon = a.icon; }
     Store.save(true);
   }
 

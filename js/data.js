@@ -89,10 +89,10 @@
       if (cloud() && u) {
         const key = u.email.toLowerCase(), prof = (cache.people || {})[key] || {}, accountName = u.displayName || u.email.split("@")[0];
         // alias: a display name set by me or an admin (people/<email>.alias) wins over the Google account name
-        return { key, name: prof.alias || accountName, accountName, email: key, photo: u.photoURL || "", avatar: s.avatar ?? prof.avatar ?? "" };
+        return { key, name: prof.alias || accountName, accountName, email: key, photo: u.photoURL || "", avatar: s.avatar ?? prof.avatar ?? "", avatarImg: s.avatarImg ?? prof.avatarImg ?? "" };
       }
       const prof = (local.people || {}).me || {};
-      return { key: "me", name: prof.name || s.userName || "You", email: "", photo: "", avatar: s.avatar ?? prof.avatar ?? "" };
+      return { key: "me", name: prof.name || s.userName || "You", email: "", photo: "", avatar: s.avatar ?? prof.avatar ?? "", avatarImg: s.avatarImg ?? prof.avatarImg ?? "" };
     },
     // a full name shown the way Settings → Employees → Name format says (John Smith / Smith John / John S. / J. Smith)
     formatName(full, f) {
@@ -113,7 +113,7 @@
       return (Cloud.ws.members || []).map(email => {
         const p = profiles[email] || {}, o = online[email] || {};
         const self = email === me.key;
-        return named({ key: email, email, name: p.alias || p.name || o.name || email.split("@")[0], alias: p.alias || "", photo: p.photo || o.photo || "", avatar: self ? me.avatar : (p.avatar ?? o.avatar ?? ""), title: p.title || "", dept: p.dept || "", phone: p.phone || "", about: p.about || "", birthday: p.birthday || "", joined: p.joined || "",
+        return named({ key: email, email, name: p.alias || p.name || o.name || email.split("@")[0], alias: p.alias || "", photo: p.photo || o.photo || "", avatar: self ? me.avatar : (p.avatar ?? o.avatar ?? ""), avatarImg: self ? me.avatarImg : (p.avatarImg || ""), title: p.title || "", dept: p.dept || "", phone: p.phone || "", about: p.about || "", birthday: p.birthday || "", joined: p.joined || "",
           online: !!o.at && Date.now() - (o.at.toMillis?.() || 0) < 70000 });
       });
     },
@@ -126,14 +126,17 @@
       if (!welcomed.has(ws.id + "|" + me.key)) { welcomed.add(ws.id + "|" + me.key); welcome(me).finally(() => { if (Cloud.ws?.id === ws.id) Data.syncMe(); }); return; }
       const cur = Data.get("people", me.key), name = me.accountName || me.name;
       const chosen = !!Store.local.settings.avatarChosen;
-      if (!cur || cur.name !== name || cur.photo !== me.photo || (cur.avatar || "") !== me.avatar || (chosen && !cur.avatarChosen))
-        Data.update("people", me.key, { name, photo: me.photo, email: me.email, avatar: me.avatar, ...(chosen ? { avatarChosen: true } : {}) });
+      const img = me.avatar === "img" ? me.avatarImg || "" : null; // an uploaded photo travels with the profile
+      if (!cur || cur.name !== name || cur.photo !== me.photo || (cur.avatar || "") !== me.avatar || (chosen && !cur.avatarChosen) || (img !== null && (cur.avatarImg || "") !== img))
+        Data.update("people", me.key, { name, photo: me.photo, email: me.email, avatar: me.avatar, ...(img !== null ? { avatarImg: img } : {}), ...(chosen ? { avatarChosen: true } : {}) });
     },
     // change my avatar: remembered on this device and saved to my profile in the current workspace
-    setAvatar(id) {
-      Store.local.settings.avatar = id; Store.local.settings.avatarChosen = true; Store.save(true);
+    setAvatar(id, img) {
+      Store.local.settings.avatar = id; Store.local.settings.avatarChosen = true;
+      if (id === "img" && img) Store.local.settings.avatarImg = img;
+      Store.save(true);
       const me = Data.me();
-      if (cloud()) Data.syncMe(); else Data.update("people", "me", { avatar: id });
+      if (cloud()) Data.syncMe(); else Data.update("people", "me", { avatar: id, ...(id === "img" && img ? { avatarImg: img } : {}) });
       window.Cloud?.here?.(); window.Cloud?.renderAccount?.();
       if (me) dispatchEvent(new HashChangeEvent("hashchange")); // re-render the current view with the new avatar
     },

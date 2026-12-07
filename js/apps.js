@@ -194,11 +194,71 @@
   function avatar(p, size = 24) {
     p = p || {}; const s = size + "px";
     const el = h("span", { class: "avatar", title: p.name || "", style: { width: s, height: s, fontSize: Math.round(size * .42) + "px" } });
-    if (window.Avatars?.has(p.avatar)) { el.innerHTML = Avatars.svg(p.avatar); el.firstChild.setAttribute("width", size); el.firstChild.setAttribute("height", size); el.classList.add("preset"); }
-    else if (p.photo && p.avatar !== "letter") el.append(h("img", { src: p.photo, alt: "", referrerpolicy: "no-referrer" }));
+    const up = p.avatar === "img" ? uploadedOf(p) : "";
+    if (up) { el.append(h("img", { src: up, alt: "" })); el.classList.add("upload"); }
+    else if (window.Avatars?.has(p.avatar)) { el.innerHTML = Avatars.svg(p.avatar); el.firstChild.setAttribute("width", size); el.firstChild.setAttribute("height", size); el.classList.add("preset"); }
+    else if (p.photo && p.avatar !== "letter" && p.avatar !== "img") el.append(h("img", { src: p.photo, alt: "", referrerpolicy: "no-referrer" }));
     else { el.textContent = (p.name || "?").trim()[0]?.toUpperCase() || "?"; el.style.background = colorFor(p.key || p.name || "?"); }
     if (p.online) el.classList.add("online");
     return el;
+  }
+  // the uploaded photo for someone: passed in, else from their profile, else (me) from this device
+  function uploadedOf(p) {
+    if (p.avatarImg) return p.avatarImg;
+    try {
+      const prof = p.key && window.Data ? Data.get("people", p.key) : null;
+      if (prof?.avatarImg) return prof.avatarImg;
+      if (window.Data && p.key && p.key === Data.me().key) return Store.local.settings.avatarImg || "";
+    } catch {}
+    return "";
+  }
+  /* upload a photo (passport style): pick a file, then drag and zoom it into a circle; returns a 320 × 320 JPEG data URL or null */
+  async function cropPhoto(file) {
+    if (!file) { const fs = await pickFiles(false); file = fs && fs[0]; if (!file) return null; }
+    if (!/^image\//.test(file.type)) { UI.toast("Choose a photo (JPG, PNG, WebP or HEIC)"); return null; }
+    if (file.size > 15 * 1024 * 1024) { UI.toast("That photo is too big (over 15 MB)"); return null; }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    try { await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; }); }
+    catch { URL.revokeObjectURL(url); UI.toast("Couldn't open that photo. Try a JPG or PNG."); return null; }
+    return new Promise(resolve => {
+      const VIEW = Math.min(280, innerWidth - 80), OUT = 320;
+      const base = Math.max(VIEW / img.naturalWidth, VIEW / img.naturalHeight); // smallest zoom that still fills the circle
+      let zoom = 1, x = 0, y = 0, done = false; // x, y: offset of the photo's centre from the view's centre (px)
+      const pic = h("img", { src: url, alt: "", draggable: false, class: "ph-img" });
+      const view = h("div", { class: "ph-view", style: { width: VIEW + "px", height: VIEW + "px" } }, pic, h("div", { class: "ph-ring" }));
+      const slider = h("input", { type: "range", min: 1, max: 4, step: .01, value: 1, class: "ph-zoom", "aria-label": "Zoom" });
+      const clamp = () => {
+        const w = img.naturalWidth * base * zoom, hgt = img.naturalHeight * base * zoom, mx = Math.max(0, (w - VIEW) / 2), my = Math.max(0, (hgt - VIEW) / 2);
+        x = Math.max(-mx, Math.min(mx, x)); y = Math.max(-my, Math.min(my, y));
+      };
+      const paint = () => { clamp(); const s = base * zoom; pic.style.width = img.naturalWidth * s + "px"; pic.style.height = img.naturalHeight * s + "px"; pic.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`; };
+      slider.oninput = () => { zoom = +slider.value; paint(); };
+      view.addEventListener("wheel", e => { e.preventDefault(); zoom = Math.max(1, Math.min(4, zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08))); slider.value = zoom; paint(); }, { passive: false });
+      let drag = null;
+      view.addEventListener("pointerdown", e => { drag = { sx: e.clientX, sy: e.clientY, x, y }; view.setPointerCapture(e.pointerId); view.classList.add("grab"); });
+      view.addEventListener("pointermove", e => { if (!drag) return; x = drag.x + e.clientX - drag.sx; y = drag.y + e.clientY - drag.sy; paint(); });
+      const end = () => { drag = null; view.classList.remove("grab"); };
+      view.addEventListener("pointerup", end); view.addEventListener("pointercancel", end);
+      const save = h("button", { type: "button", class: "btn primary", text: "Use this photo" });
+      const m = UI.modal("Your photo", h("div", { class: "ph-crop" },
+        h("p", { class: "ph-sub", text: "Drag to move and zoom in so your face fills the circle, like a passport photo." }),
+        view, h("div", { class: "ph-zrow" }, h("span", { text: "−" }), slider, h("span", { text: "+" })),
+        h("div", { class: "f-actions" }, h("button", { type: "button", class: "btn", text: "Choose another photo", onclick: async () => { done = true; m.close(); URL.revokeObjectURL(url); resolve(await cropPhoto()); } }),
+          h("span", { style: { display: "flex", gap: "8px" } }, h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => m.close() }), save))),
+        { className: "ph-modal", onClose: () => { if (!done) { URL.revokeObjectURL(url); resolve(null); } } });
+      m.el.style.width = Math.min(420, innerWidth - 24) + "px";
+      save.onclick = () => {
+        const c = document.createElement("canvas"); c.width = c.height = OUT;
+        const g = c.getContext("2d"), s = base * zoom * (OUT / VIEW);
+        g.fillStyle = "#fff"; g.fillRect(0, 0, OUT, OUT);
+        g.imageSmoothingQuality = "high";
+        g.drawImage(img, OUT / 2 + x * (OUT / VIEW) - img.naturalWidth * s / 2, OUT / 2 + y * (OUT / VIEW) - img.naturalHeight * s / 2, img.naturalWidth * s, img.naturalHeight * s);
+        const data = c.toDataURL("image/jpeg", .86);
+        done = true; m.close(); URL.revokeObjectURL(url); resolve(data);
+      };
+      paint();
+    });
   }
   const PALETTE = ["#7c5cff", "#3b82f6", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6"];
   function colorFor(s) { let x = 0; for (const c of String(s)) x = (x * 31 + c.charCodeAt(0)) >>> 0; return PALETTE[x % PALETTE.length]; }
@@ -365,11 +425,23 @@
         }
         else if (f.type === "color") { ctl = h("div", { class: "accents" }, ...PALETTE.map(c => h("button", { type: "button", class: v[f.key] === c ? "on" : "", style: { background: c, color: c }, onclick: e => { v[f.key] = c; ctl.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } }))); if (!v[f.key]) v[f.key] = PALETTE[0], ctl.firstChild.classList.add("on"); }
         else if (f.type === "avatar") {
-          const opts = [...(f.photo ? [["", "Google photo"]] : []), ["letter", "Initial"], ...Avatars.PRESETS.map(a => [a.id, a.name])];
+          const imgKey = f.key + "Img";
+          if (v[imgKey] == null) v[imgKey] = (f.person && uploadedOf(f.person)) || "";
+          const opts = [["img", v[imgKey] ? "Your photo" : "Upload photo"], ...(f.photo ? [["", "Google photo"]] : []), ["letter", "Initial"], ...Avatars.PRESETS.map(a => [a.id, a.name])];
           if (v[f.key] == null) v[f.key] = "";
+          const tile = (id, label) => id === "img" && !v[imgKey]
+            ? h("span", { class: "avatar av-up", style: { width: "44px", height: "44px" }, html: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>' })
+            : avatar({ ...(f.person || {}), avatar: id, avatarImg: id === "img" ? v[imgKey] : "", photo: id === "" ? f.photo : "" }, 44);
           ctl = h("div", { class: "av-grid" }, ...opts.map(([id, label]) => {
-            const b = h("button", { type: "button", class: "av-opt" + ((v[f.key] || "") === id ? " on" : ""), title: label, onclick: () => { v[f.key] = id; ctl.querySelectorAll(".av-opt").forEach(x => x.classList.toggle("on", x === b)); } },
-              avatar({ ...(f.person || {}), avatar: id, photo: id === "" ? f.photo : "" }, 44), h("small", { text: label }));
+            const select = () => { v[f.key] = id; ctl.querySelectorAll(".av-opt").forEach(x => x.classList.toggle("on", x.dataset.id === id)); };
+            const b = h("button", { type: "button", class: "av-opt" + (id === "img" ? " av-opt-up" : "") + ((v[f.key] || "") === id ? " on" : ""), title: label, dataset: { id }, onclick: async () => {
+              // the photo tile: upload (or replace) a photo; picking it again when one is there just selects it
+              if (id === "img" && (!v[imgKey] || v[f.key] === "img")) {
+                const data = await cropPhoto(); if (!data) return;
+                v[imgKey] = data; b.replaceChildren(tile("img"), h("small", { text: "Your photo" }), h("span", { class: "av-chg", text: "Change" }));
+              }
+              select();
+            } }, tile(id), h("small", { text: label }), id === "img" && v[imgKey] ? h("span", { class: "av-chg", text: "Change" }) : null);
             return b;
           }));
         }
@@ -472,10 +544,10 @@
           { avatar: me.avatar || (me.photo ? "" : Avatars.PRESETS[0].id) }, { ok: "Use this avatar" });
         if (!v) UI.toast("Please pick an avatar to continue");
       }
-      Data.setAvatar(v.avatar); UI.toast("✨ Looking good!"); return;
+      Data.setAvatar(v.avatar, v.avatarImg); UI.toast("✨ Looking good!"); return;
     }
     const v = await form("Choose your avatar", [{ key: "avatar", label: "Shown next to your name in chat, comments, tasks and the team directory", type: "avatar", photo: me.photo, person: me }], { avatar: me.avatar || "" }, { ok: "Use this avatar", width: 560 });
-    if (v) { Data.setAvatar(v.avatar); UI.toast("✨ Avatar updated"); }
+    if (v) { Data.setAvatar(v.avatar, v.avatarImg); UI.toast("✨ Avatar updated"); }
   }
 
   /* every person needs an avatar: accounts made before this rule get a default one (they can change it), new accounts must pick */
@@ -492,7 +564,7 @@
     const s = Store.local.settings, prof = Data.get("people", me) || {};
     if (s.avatarChosen && prof.avatarChosen) return;
     const cur = s.avatar ?? prof.avatar;
-    if (s.avatarChosen || prof.avatarChosen || (cur && (Avatars.has(cur) || cur === "letter"))) return Data.setAvatar(cur ?? defaultAvatar(me)); // chosen before: just remember it
+    if (s.avatarChosen || prof.avatarChosen || (cur && (Avatars.has(cur) || cur === "letter" || cur === "img"))) return Data.setAvatar(cur ?? defaultAvatar(me)); // chosen before: just remember it
     const created = Date.parse(Cloud.user.metadata?.creationTime || "") || 0;
     if (created && created < AVATAR_RULE_SINCE) { Data.setAvatar(defaultAvatar(me)); UI.toast("🎨 We gave you an avatar. Change it anytime in Settings → Your profile."); return; }
     chooseAvatar({ required: true });
@@ -500,7 +572,7 @@
   Apps.onWorkspace.add(() => setTimeout(ensureAvatar, 1200));
   Apps.ensureAvatar = ensureAvatar;
 
-  Object.assign(Apps, { chooseAvatar, avatar, avatars, colorFor, personPicker, peoplePicker, form, panel, header, tabs, iso, today, addDays, fmtDate, fmtTime, fmtDateTime, money, currency, empty,
+  Object.assign(Apps, { chooseAvatar, cropPhoto, avatar, avatars, colorFor, personPicker, peoplePicker, form, panel, header, tabs, iso, today, addDays, fmtDate, fmtTime, fmtDateTime, money, currency, empty,
     pickFiles, attach, openFile, fileChip, fileSize, mentioned, mentionAssist, handleOf, liveTasks, isMyTask, canSeeChat, eventsBetween });
 
   Apps.init = () => {
