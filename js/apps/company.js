@@ -9,6 +9,7 @@
   const hm = ms => { const m = Math.floor(ms / 60000); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`; };
   const state = e => !e?.start ? "off" : e.end ? "done" : (e.pauses || []).some(p => !p.e) ? "paused" : "working";
   // the running clock, with seconds: 2h 05m 09s
+  const editTip = l => l?.edited ? `✏️ edited by ${Data.person(l.edited.by).name}${l.edited.reason ? ": " + l.edited.reason : ""}` : "";
   const autoTip = l => l?.autoEnded ? `ended automatically after ${Math.round((l.end - l.start) / 36e5)} h (nobody clocked out)` : "";
   const hms = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 3600)}h ${String(Math.floor(s / 60) % 60).padStart(2, "0")}m ${String(s % 60).padStart(2, "0")}s`; };
   // Settings → Business hours → "End forgotten workdays after": the longest a workday can stay clocked in (hours, 0 = never)
@@ -813,7 +814,8 @@
         h("div", { class: "app-sub", text: s === "off" ? "Not started yet" : s === "working" ? "Started at " + fmtT(e.start) : s === "paused" ? "On a break" : (e.autoEnded ? "⏹ Ended automatically at " : "Finished at ") + fmtT(e.end) }),
         h("div", { class: "co-shiftline" + (sh ? "" : " none"), style: sh ? { "--c": tpl?.color || PALETTE[0] } : {} }, sh ? `🕘 Today's shift ${span2(sh.start, sh.finish)}${tpl ? " · " + tpl.name : ""}` : out ? ABS[out.type]?.[0] + " today" : "No shift planned today"),
         late ? h("span", { class: "tag co-late", dataset: { tc: "red" }, text: `Late by ${late} min` }) : null,
-        h("div", { class: "clock-btns" }, ...btns));
+        h("div", { class: "clock-btns" }, ...btns),
+        h("button", { class: "co-ed-link", type: "button", text: e?.start ? "✏️ Edit today's times" : "✏️ Add today's times by hand", onclick: () => editDay(me, T()) }));
       // this week: me, plus the people I manage
       const wk = monday(T()), week = Array.from({ length: 7 }, (_, i) => Apps.addDays(wk, i)), logs = new Map(Data.list("timelog").map(l => [l.who + "|" + l.date, l]));
       const people = team();
@@ -821,7 +823,10 @@
         h("div", { class: "co-scroll", dataset: { keep: "wk" } }, h("div", { class: "tw-grid", style: { gridTemplateColumns: `160px repeat(7, minmax(54px, 1fr)) 80px` } }, h("span"),
           ...week.map(d => h("span", { class: "tw-h" + (d === T() ? " today" : ""), text: dayShort(d) })), h("span", { class: "tw-h", text: "Total" }),
           ...people.flatMap(p => { let tot = 0; const cells = week.map(d => { const l = logs.get(p.key + "|" + d), ms = worked(l); tot += ms;
-              return h("span", { class: "tw-c" + (ms ? " has" : "") + (l?.autoEnded ? " auto" : ""), title: l?.autoEnded ? "⏹ " + autoTip(l) : null,
+              const editable = d <= T() && canEditDay(p.key);
+              return h(editable ? "button" : "span", { class: "tw-c" + (ms ? " has" : "") + (l?.autoEnded ? " auto" : "") + (l?.edited ? " edited" : "") + (editable ? " can-edit" : ""),
+                title: [l?.autoEnded ? "⏹ " + autoTip(l) : "", editTip(l), editable ? "Click to edit" : ""].filter(Boolean).join(" · ") || null,
+                onclick: editable ? () => editDay(p.key, d) : null,
                 text: ms ? hm(ms) + (l?.autoEnded ? " ⏹" : "") : outRec(p.key, d) ? (ABS[outRec(p.key, d).type]?.[0] || "").split(" ")[0] : "—" }); });
             return [h("span", { class: "who" }, Apps.avatar(p, 20), p.name), ...cells, h("b", { class: "tw-c", text: hm(tot) })]; }))));
       const top = h("div", { class: "time-wrap" }, clockCard, weekCard);
@@ -849,9 +854,10 @@
         ...["Hours", "Days", "Late", "Off"].map(x => h("div", { class: "co-wt-h co-wt-t", text: x })),
         ...rows.flatMap(r => [h("div", { class: "co-wt-n", onclick: () => openProfile(r.p.key) }, Apps.avatar(r.p, 22), h("span", { text: r.p.name }),
             r.autos ? h("span", { class: "co-auto-n", title: `${r.autos} day${r.autos === 1 ? "" : "s"} ended automatically this month (forgot to clock out)`, text: "⏹ " + r.autos }) : null),
-          ...r.cells.map(c => h("div", { class: "co-wt-c" + (isWork(c.d) ? "" : " we") + (c.d === t ? " today" : "") + (c.w ? " has" : "") + (c.late ? " late" : "") + (c.a ? " out" : "") + (c.l?.autoEnded ? " auto" : ""),
+          ...r.cells.map(c => h("div", { class: "co-wt-c" + (isWork(c.d) ? "" : " we") + (c.d === t ? " today" : "") + (c.w ? " has" : "") + (c.late ? " late" : "") + (c.a ? " out" : "") + (c.l?.autoEnded ? " auto" : "") + (c.l?.edited ? " edited" : "") + (c.d <= t && canEditDay(r.p.key) ? " can-edit" : ""),
+            onclick: c.d <= t && canEditDay(r.p.key) ? () => editDay(r.p.key, c.d) : null,
             style: c.a ? { "--c": ABS[c.a.type]?.[1] || "#64748b" } : {},
-            title: [dayShort(c.d), c.w ? hm(c.w) : "", autoTip(c.l), c.sh ? `shift ${span2(c.sh.start, c.sh.finish)}` : "", c.late ? `late by ${c.late} min` : "", c.a ? ABS[c.a.type]?.[0] : ""].filter(Boolean).join(" · "),
+            title: [dayShort(c.d), c.w ? hm(c.w) : "", autoTip(c.l), editTip(c.l), c.d <= t && canEditDay(r.p.key) ? "click to edit" : "", c.sh ? `shift ${span2(c.sh.start, c.sh.finish)}` : "", c.late ? `late by ${c.late} min` : "", c.a ? ABS[c.a.type]?.[0] : ""].filter(Boolean).join(" · "),
             text: c.w ? (c.w / 36e5).toFixed(1) : c.a ? (ABS[c.a.type]?.[0] || "").split(" ")[0] : "" })),
           h("div", { class: "co-wt-t" }, h("b", { text: fmtN(r.ms / 36e5) })), h("div", { class: "co-wt-t", text: r.worked }), h("div", { class: "co-wt-t" + (r.lates ? " bad" : ""), text: r.lates }), h("div", { class: "co-wt-t", text: fmtN(r.off) })]));
       const cards = h("div", { class: "co-wt-cards" }, ...rows.map(r => h("div", { class: "co-wtc glass", onclick: () => openProfile(r.p.key) },
@@ -865,7 +871,7 @@
         h("div", { class: "app-toolbar" }, nav(label, () => { S.wtMonth.setMonth(S.wtMonth.getMonth() - 1); draw(); }, () => { S.wtMonth.setMonth(S.wtMonth.getMonth() + 1); draw(); }, () => { S.wtMonth = new Date(m0); draw(); }),
           select(S.wtDept, deptOpts(), v => { S.wtDept = v; draw(); }), h("span", { class: "grow" }), h("button", { class: "btn", text: "⬇ Export CSV", onclick: exportCsv })),
         rows.length ? h("div", null, h("div", { class: "co-scroll co-wt-wrap", dataset: { keep: "wt" } }, grid), cards) : Apps.empty("⏱️", "Nobody to show."),
-        h("small", { class: "co-muted", text: "Cells show hours worked. Red marks a late start (more than 10 minutes after the shift began). An orange corner (⏹) marks a day that ended automatically because nobody clocked out; it counts only up to the limit in Settings → Business hours." }));
+        h("small", { class: "co-muted", text: "Cells show hours worked. Red marks a late start (more than 10 minutes after the shift began). An orange corner (⏹) marks a day that ended automatically because nobody clocked out; it counts only up to the limit in Settings → Business hours. A blue dot marks a day someone edited by hand. Click a day to change its times." }));
     }
 
     /* ---------- Schedules ---------- */
@@ -1085,6 +1091,64 @@
     if (action === "reopen") Data.update("timelog", id, { end: null });
     if (action === "start") { const late = lateBy({ start: now }, shiftOf(me, d)); if (late) UI.toast(`🕘 Clocked in ${late} min after your shift started`); }
   }
+  /* ---------- edit a workday: start, end and break, for my own days and (owner, admins, department heads) my team's ----------
+     Saved on the same timelog doc; `edited: { by, at, reason }` shows in the report. Own edits need a reason. */
+  const canEditDay = who => who === Data.me().key || isAdmin() || team().some(p => p.key === who);
+  const hhmm = ms => { const d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+  const atTime = (date, hm) => new Date(date + "T" + hm).getTime();
+  function editDay(who, date) {
+    if (!canEditDay(who)) return UI.toast("Only the owner, admins and department heads can change someone else's hours");
+    const me = Data.me().key, id = entryId(who, date), e = Data.get("timelog", id), own = who === me, today = date === Apps.today();
+    const pausedMs = e ? (e.pauses || []).reduce((a, p) => a + Math.max(0, (p.e || e.end || Date.now()) - p.s), 0) : 0;
+    const start = input("time", e?.start ? hhmm(e.start) : "09:00"), end = input("time", e?.end ? hhmm(e.end) : e?.start && today ? "" : "18:00");
+    const brk = input("number", Math.round(pausedMs / 60000), { min: 0, max: 1440, step: 5 });
+    const reason = input("text", "", { placeholder: own ? "Why are you changing it? (required)" : "Optional note, e.g. forgot to clock out", maxlength: 200 });
+    const total = h("div", { class: "co-ed-total" });
+    // end before start = past midnight (night shift)
+    const calc = () => {
+      if (!start.value) return null;
+      const s = atTime(date, start.value);
+      if (!end.value) return { s, end: null };
+      let en = atTime(date, end.value); if (en <= s) en += 864e5;
+      return { s, end: en };
+    };
+    const paint = () => {
+      const c = calc(), b = (+brk.value || 0) * 60000;
+      if (!c) return total.textContent = "Set a start time";
+      if (!c.end) return total.textContent = "Still working (no end time)";
+      const w = c.end - c.s - b;
+      total.textContent = w > 0 ? `Worked ${hm(w)}${c.end - c.s >= 864e5 - 60000 ? "" : ""}` : "The break is longer than the day";
+      total.classList.toggle("bad", w <= 0);
+    };
+    [start, end, brk].forEach(i => i.addEventListener("input", paint));
+    const who_ = Data.person(who), was = e?.edited;
+    const content = h("div", null,
+      h("div", { class: "co-ed-who" }, Apps.avatar(who_, 30), h("div", null, h("b", { text: who_.name }), h("small", { text: new Date(date + "T00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }) }))),
+      e?.autoEnded ? h("div", { class: "co-ed-note", text: "⏹ This day ended automatically because nobody clocked out. Set the real end time." }) : null,
+      h("div", { class: "f-grid" }, field("Started", start, true), field("Finished", end, true), field("Break (minutes)", brk, true), h("div", { class: "f-row half" }, h("span", { text: "Total" }), total)),
+      field(own ? "Reason" : "Note", reason),
+      !own ? null : h("small", { class: "co-muted", text: "Your manager and admins can see that you changed it, and why." }),
+      was ? h("small", { class: "co-muted co-ed-was", text: `Last changed by ${Data.person(was.by).name}, ${UI.timeAgo ? UI.timeAgo(was.at) : new Date(was.at).toLocaleString()}${was.reason ? ": " + was.reason : ""}` }) : null);
+    paint();
+    dialog(e ? "Edit workday" : "Add a workday", content, {
+      ok: "Save",
+      onOk: async () => {
+        const c = calc(), b = Math.max(0, +brk.value || 0) * 60000, why = reason.value.trim();
+        if (!c) { UI.toast("Set a start time"); return false; }
+        if (!c.end && !today) { UI.toast("Set when the day finished"); return false; }
+        if (c.end && c.end - c.s - b <= 0) { UI.toast("The break is longer than the day"); return false; }
+        if (c.end && c.end - c.s > 24 * 36e5) { UI.toast("A workday can't be longer than 24 hours"); return false; }
+        if (c.s > Date.now() || (c.end && c.end > Date.now() + 60000)) { UI.toast("That's in the future"); return false; }
+        if (own && !why) { reason.focus(); UI.toast("Add a short reason"); return false; }
+        const pauses = b ? [{ s: c.s, e: c.s + b }] : [];
+        const rec = { who, date, start: c.s, end: c.end, pauses, autoEnded: false, edited: { by: me, at: Date.now(), reason: why } };
+        if (e) await Data.update("timelog", id, rec); else await Data.add("timelog", { ...rec, at: c.s }, id);
+        if (!own) Data.notify(who, `🕒 ${Data.person(me).name} changed your workday on ${Apps.fmtDate ? Apps.fmtDate(date) : date}`, "#/app/company/worktime", why || "");
+        UI.toast("✅ Workday saved");
+      },
+      onDelete: e && (isAdmin() || team().some(p => p.key === who && p.key !== me)) ? () => { Data.remove("timelog", id); UI.toast("Workday deleted"); } : null,
+    });
+  }
   /* forgotten clocks: a workday still running after the owner's limit is ended automatically, at start + limit
      (pauses closed there too), so nobody shows up as working for 24 hours. My own app ends my days; the owner's and
      admins' apps end everyone's, so it happens even if the person never comes back. */
@@ -1137,7 +1201,7 @@
 
   Apps.register("company", { title: "Company & HR", icon: "🏢", render });
   Apps.HR = { managerOf, departments, headOf, isOut };
-  Apps.Company = { clock, state, worked, hm, hms, maxDayH, entryId, ABS, today: () => Data.get("timelog", entryId(Data.me().key, Apps.today())),
+  Apps.Company = { clock, state, worked, hm, hms, maxDayH, editDay, entryId, ABS, today: () => Data.get("timelog", entryId(Data.me().key, Apps.today())),
     requestTimeOff, openProfile, editProfile, isOut, shiftOf, lateBy, approverFor };
   Apps.onWorkspace.add(startBg);
   setTimeout(startBg, 0);
