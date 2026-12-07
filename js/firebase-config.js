@@ -30,4 +30,4 @@ window.MICROSOFT_TENANT = "";
 
 /* Push notifications (js/push.js): the "Web Push certificates" key pair from Firebase console → Project settings →
    Cloud Messaging. This is the public key (safe to publish). Empty = push switched off. */
-window.PUSH_VAPID_KEY = "";
+window.PUSH_VAPID_KEY = "BHblYIT6tI1nM5jRhMWtVRLpjDlYcqO6ZDmSJXk2EFQkb2bXy1mekuUzpRxNAtSMbGCiPFZFc59dL9xMbl80NkQ"; // public web push key (not a secret)
