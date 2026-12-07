@@ -176,10 +176,11 @@
       return;
     }
     // group messages reach members through the chat watcher in notify.js: only @mentions create notifications here
-    if (!withMentions || !fields.text) return;
     const c = channelDoc(ch), priv = c && c.private;
-    Apps.mentioned(fields.text).filter(k => k !== me.key && (!priv || c.members.includes(k)))
-      .forEach(k => Data.notify(k, `<b>${esc(me.name)}</b> mentioned you in ${esc(titleOf(ch))}`, link, fields.text));
+    const mentioned = withMentions && fields.text ? Apps.mentioned(fields.text).filter(k => k !== me.key && (!priv || c.members.includes(k))) : [];
+    mentioned.forEach(k => Data.notify(k, `<b>${esc(me.name)}</b> mentioned you in ${esc(titleOf(ch))}`, link, fields.text));
+    // everyone else in the chat gets a push on their devices when Lumen is closed (js/push.js)
+    if (fields.kind !== "sys") window.Push?.send(membersOf(ch).filter(k => k !== me.key && !mentioned.includes(k)), { title: `${me.name} in ${titleOf(ch)}`, body: snippet(fields), link, tag: "chat-" + ch, type: "chat" });
   }
   const sysMsg = (ch, text) => Data.add("chat", { channel: ch, kind: "sys", text, reactions: {} });
 

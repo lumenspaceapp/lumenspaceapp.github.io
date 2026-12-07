@@ -140,7 +140,13 @@
       window.Cloud?.here?.(); window.Cloud?.renderAccount?.();
       if (me) dispatchEvent(new HashChangeEvent("hashchange")); // re-render the current view with the new avatar
     },
-    notify(to, text, link, body) { if (!to || to === Data.me().key) return; Data.add("notifications", { to, text, link: link || "", read: false, ...(body ? { body: String(body).slice(0, 300) } : {}) }); },
+    notify(to, text, link, body) {
+      if (!to || to === Data.me().key) return;
+      Data.add("notifications", { to, text, link: link || "", read: false, ...(body ? { body: String(body).slice(0, 300) } : {}) });
+      // and to their phone / computer when Lumen is closed (js/push.js)
+      const l = link || "", ch = l.startsWith("#/app/chat/") ? decodeURIComponent(l.slice("#/app/chat/".length)) : "";
+      window.Push?.send([to], { title: text, body: body || "", link: l, tag: ch ? "chat-" + ch : "" });
+    },
   };
   /* a new member opens the workspace for the first time (no profile on the server yet): note when they joined and,
      if Settings → Employees says so, announce them in #general and/or the Feed. Runs once per member per workspace. */

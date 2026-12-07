@@ -100,6 +100,7 @@
     const pop = () => { if (showCard) card(n); if (sound) chime(); };
     if (away()) {
       missed++; paintCount();
+      if (n.viaPush && window.Push?.active() && document.visibilityState !== "visible") return; // the push shows it (sw.js)
       (desk ? system(n) : Promise.resolve(false)).then(shown => { if (!shown && document.visibilityState === "visible") pop(); });
     } else pop();
   }
@@ -128,7 +129,7 @@
       const title = m.kind === "sys" ? (chName || who.name) : m.kind === "call" ? `📹 ${who.name} started a video call${dm ? "" : " in " + chName}`
         : dm ? who.name : mentioned ? `${who.name} mentioned you in ${chName}` : `${who.name} in ${chName}`;
       alert({ type: mentioned ? "mentions" : "chat", title, body: m.kind === "call" ? "Tap to join" : String(m.text || "").slice(0, 140) || ((m.files || []).length ? "📎 " + m.files.map(f => f.name).join(", ") : ""), link: "#/app/chat/" + encodeURIComponent(m.channel),
-        person: who, tag: "chat-" + m.channel, dedupe: "chat|" + m.channel + "|" + m.by });
+        person: who, tag: "chat-" + m.channel, dedupe: "chat|" + m.channel + "|" + m.by, viaPush: m.kind !== "sys" });
     });
   }
   function onBell(all) {
@@ -139,7 +140,7 @@
       // chat messages already alerted from the chat stream above
       if ((n.link || "").startsWith("#/app/chat/")) { const ch = decodeURIComponent(n.link.slice("#/app/chat/".length)); if (Data.list("chat").some(m => m.channel === ch && m.by === n.by && Math.abs((m.at || 0) - (n.at || 0)) < 15000)) return; }
       const who = n.by ? Data.person(n.by) : null;
-      alert({ title: strip(n.text).slice(0, 120), body: n.body || "", link: n.link || "", person: who, tag: "n-" + n.id,
+      alert({ title: strip(n.text).slice(0, 120), body: n.body || "", link: n.link || "", person: who, tag: "n-" + n.id, viaPush: true,
         dedupe: (n.link || "").startsWith("#/app/chat/") ? "chat|" + decodeURIComponent(n.link.slice("#/app/chat/".length)) + "|" + n.by : "n-" + n.id });
     });
   }
@@ -176,7 +177,7 @@
     unlock();
     let p = Notification.permission;
     if (p === "default") p = await Notification.requestPermission();
-    if (p === "granted") { prefs.desktop = true; savePrefs(); system({ title: "Notifications are on ✨", body: "You'll hear about new messages, tasks and mentions here.", tag: "lumen-test" }); }
+    if (p === "granted") { prefs.desktop = true; savePrefs(); window.Push?.register(true); system({ title: "Notifications are on ✨", body: "You'll hear about new messages, tasks and mentions here.", tag: "lumen-test" }); }
     else if (p === "denied") UI.toast("Notifications are blocked. Click the 🔒 icon next to the address and allow Notifications.");
     paintPrompt();
     return p;
@@ -195,6 +196,25 @@
     document.body.append(promptEl);
   }
 
+  // the push switch for this device (js/push.js)
+  function pushCtl() {
+    const box = h("span", { class: "nt-status" });
+    const paint = () => {
+      if (perm() === "denied") return box.replaceChildren(h("span", { class: "set-val", style: { width: "auto" }, text: "Blocked: allow notifications from the 🔒 icon by the address" }));
+      const on = Push.active();
+      const s = h("span", { class: "switch" + (on ? " on" : ""), role: "switch", "aria-checked": on ? "true" : "false", style: { cursor: "pointer" } });
+      s.onclick = async () => {
+        s.style.opacity = ".5";
+        if (Push.active()) { await Push.unregister(); UI.toast("Push turned off on this device"); }
+        else if (await Push.register(true)) UI.toast("📲 Push is on for this device");
+        else UI.toast("Couldn't turn on push here. Check that notifications are allowed for this site.");
+        paint();
+      };
+      box.replaceChildren(s);
+    };
+    paint(); return box;
+  }
+
   /* ---------- settings block (used in Settings and in the bell menu) ---------- */
   function settingsRows(row) {
     const sw = (on, fn) => { const s = h("span", { class: "switch" + (on ? " on" : ""), style: { cursor: "pointer" } }); s.onclick = () => s.classList.toggle("on", fn()); return s; };
@@ -211,6 +231,7 @@
       prefs.chat = v; savePrefs(); seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
     return [
       row("Desktop notifications", "Pop up on this device when Lumen is in the background", status),
+      window.Push?.configured() && window.Push.supported() ? row("Push when Lumen is closed", "Messages, mentions and tasks reach this phone or computer even with Lumen closed", pushCtl()) : null,
       row("Notification sound", "A soft chime when something new arrives", sw(prefs.sound, () => { prefs.sound = !prefs.sound; savePrefs(); if (prefs.sound) { unlock(); setTimeout(chime, 50); } return prefs.sound; })),
       row("Chat alerts", "Which chat messages notify you", seg),
       row("Test", "Check that notifications work on this device", h("button", { class: "btn", text: "Send a test", onclick: () => {

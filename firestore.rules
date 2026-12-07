@@ -12,6 +12,14 @@ service cloud.firestore {
       allow read, write: if signedIn() && request.auth.uid == uid;
     }
 
+    // push notification devices (js/push.js): each person writes only their own; nobody reads them (the Lumen worker
+    // reads them with its service account to send pushes)
+    match /pushtokens/{email} {
+      allow read: if false;
+      allow create, update: if signedIn() && myEmail() == email && request.resource.data.keys().hasOnly(['tokens', 'at']);
+      allow delete: if signedIn() && myEmail() == email;
+    }
+
     match /workspaces/{ws} {
       // workspace doc helpers for the update rule (access levels)
       function wsRole(d) { return d.get('roles', {}).get(myEmail(), 'member'); }

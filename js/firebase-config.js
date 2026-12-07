@@ -27,3 +27,7 @@ window.GOOGLE_CLIENT_ID = "152931493861-oq06c3ijigqbam4tvt1rajke9bnldcek.apps.go
    MICROSOFT_TENANT: "" lets any Microsoft account in; a tenant ID or domain (e.g. "yourcompany.onmicrosoft.com") limits it to one organization. */
 window.MICROSOFT_SIGNIN = false;
 window.MICROSOFT_TENANT = "";
+
+/* Push notifications (js/push.js): the "Web Push certificates" key pair from Firebase console → Project settings →
+   Cloud Messaging. This is the public key (safe to publish). Empty = push switched off. */
+window.PUSH_VAPID_KEY = "";

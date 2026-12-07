@@ -1,10 +1,20 @@
 /* Service worker: lets Lumen install as an app and open offline.
    Always asks the server first (revalidating, so a new release is picked up immediately); the cache is only a fallback. */
-const CACHE = "lumen-v2";
+const CACHE = "lumen-v3";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", e => e.waitUntil(
   caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())
 ));
+// push notifications (js/push.js → worker /push → Firebase Cloud Messaging): shown when Lumen isn't open and visible on
+// this device; an open, visible Lumen alerts by itself (js/notify.js)
+self.addEventListener("push", e => {
+  let p = {}; try { p = e.data ? e.data.json() : {}; } catch { p = { data: { title: "Lumen", body: e.data ? e.data.text() : "" } }; }
+  const d = p.data || p.notification || {};
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(list => {
+    if (list.some(c => c.visibilityState === "visible" && new URL(c.url).origin === location.origin)) return;
+    return self.registration.showNotification(d.title || "Lumen", { body: d.body || "", tag: d.tag || undefined, renotify: !!d.tag, icon: "assets/icon-192.png", badge: "assets/favicon-48.png", data: { link: d.link || "" } });
+  }));
+});
 self.addEventListener("notificationclick", e => {
   e.notification.close();
   const link = e.notification.data?.link || "";

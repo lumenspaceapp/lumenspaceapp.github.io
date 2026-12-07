@@ -1,6 +1,7 @@
 /* Lumi AI: a Cloudflare Worker that lets signed-in Lumen users chat with Claude.
    The Anthropic API key never leaves this worker (it's a Cloudflare secret).
    POST /chat    { messages: [{role, content}], state: "…" }   the Lumi help chat (js/help.js)
+   POST /push    { ws, to, title, body, link, tag, type }      push notifications to members' devices (push.js)
    POST /site    { url }                                      reads a company website so the app can tailor a workspace (site.js)
    POST /invite  { ws, email, note? }                         branded invite email with a one-click sign-in link (invite.js)
    POST /assist  { task, input, context?, tone? }                CoPilot-style writing helpers (js/ai.js)
@@ -14,6 +15,7 @@ import KB from "./kb.js";
 import { handleApi } from "./api.js";
 import { handleInvite } from "./invite.js";
 import { handleSite } from "./site.js";
+import { handlePush } from "./push.js";
 
 const MODEL = "claude-opus-5-5";
 const MAX_TURNS = 12, MAX_CHARS = 2000;
@@ -149,6 +151,13 @@ export default {
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
     const url = new URL(req.url);
     if (url.pathname === "/health") return json(200, { ok: true, model: MODEL }, headers);
+    // push notifications to people's devices (worker/src/push.js): signed-in members, from the Lumen site only
+    if (req.method === "POST" && url.pathname === "/push") {
+      if (headers["Access-Control-Allow-Origin"] !== origin) return json(403, { error: "origin_not_allowed" }, headers);
+      const sender = await verifyUser(req, env);
+      if (!sender) return json(401, { error: "sign_in_required" }, headers);
+      return handlePush(req, env, sender, (s, b) => json(s, b, headers));
+    }
     // read a company website to tailor a workspace (worker/src/site.js): signed-in users, from the Lumen site only
     if (req.method === "POST" && url.pathname === "/site") {
       if (headers["Access-Control-Allow-Origin"] !== origin) return json(403, { error: "origin_not_allowed" }, headers);

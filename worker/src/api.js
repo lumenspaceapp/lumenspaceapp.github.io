@@ -29,7 +29,7 @@ const KEY_RE = /^lmn_([A-Za-z0-9]{1,64})_([A-Za-z0-9]{40})$/;
 const ID_RE = /^[A-Za-z0-9_\-.:@|+]{1,200}$/;
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 // datastore: Firestore REST; identitytoolkit: one-click sign-in links for invite emails (worker/src/invite.js)
-const SCOPE = "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit";
+const SCOPE = "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit https://www.googleapis.com/auth/firebase.messaging";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",               // keys are bearer tokens (no cookies), so any site or tool may call
