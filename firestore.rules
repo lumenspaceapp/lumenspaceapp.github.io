@@ -131,10 +131,44 @@ service cloud.firestore {
         let d = get(/databases/$(database)/documents/workspaces/$(ws)).data;
         return d.owner == request.auth.uid || d.get('roles', {}).get(myEmail(), 'member') == 'admin';
       }
+      // guests (Level 4) read workgroups but never write in them (likes and reactions aside): no workgroup / project changes, no posts or comments in a
+      // workgroup feed, no tasks inside a workgroup or project, no messages in workgroup chats or #general (unless
+      // Settings → Communications lets everyone post there). Must match guest() / writer() in js/apps/groups.js and canPost in chat.js.
+      function isGuestNow() {
+        let d = get(/databases/$(database)/documents/workspaces/$(ws)).data;
+        return d.owner != request.auth.uid && d.get('roles', {}).get(myEmail(), 'member') == 'guest';
+      }
+      // a field is set on the document before (update / delete) or after (create / update) this write
+      function touchesField(f) {
+        return (request.method != 'delete' && request.resource.data.get(f, '') != '')
+          || (request.method != 'create' && resource.data.get(f, '') != '');
+      }
+      function generalOpen() {
+        return exists(/databases/$(database)/documents/workspaces/$(ws)/settings/workspace)
+          && get(/databases/$(database)/documents/workspaces/$(ws)/settings/workspace).data.get('comms', {}).get('generalPost', 'members') == 'all';
+      }
+      function groupChannel(ch) {
+        return ch != '' && !ch.matches('dm:.*') && exists(/databases/$(database)/documents/workspaces/$(ws)/channels/$(ch))
+          && get(/databases/$(database)/documents/workspaces/$(ws)/channels/$(ch)).data.get('kind', '') == 'group';
+      }
+      function guestChatBlocked() {
+        let ch = request.method == 'delete' ? resource.data.get('channel', '') : request.resource.data.get('channel', '');
+        return ch == 'general' ? !generalOpen() : groupChannel(ch);
+      }
+      // likes and emoji reactions are still fine for guests
+      function onlyChanges(keys) { return request.method == 'update' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+      function guestBlocked(coll) {
+        return isGuestNow() && (
+          coll == 'projects'
+          || (coll == 'feed' && touchesField('group') && !onlyChanges(['likes']))
+          || (coll == 'tasks' && touchesField('project'))
+          || (coll == 'chat' && guestChatBlocked() && !onlyChanges(['reactions'])));
+      }
       // business apps (tasks, chat, CRM, …): members whose level can view the app
       match /{coll}/{docId} {
         allow read, write: if isMember(ws) && coll in ['people', 'notifications', 'settings', 'files', 'folders', 'tasks', 'projects', 'chat', 'channels', 'feed', 'events', 'leads', 'deals', 'contacts', 'companies', 'products', 'quotes', 'activities', 'history', 'items', 'forms', 'formsubs', 'absences', 'timelog', 'reports', 'shifts', 'meetings', 'bookings', 'inventory', 'rules', 'lists', 'listitems', 'processes', 'procitems', 'workflows', 'wfruns', 'dashboards', 'boards', 'boardels', 'signdocs', 'campaigns', 'segments', 'kbspaces', 'kbarticles'] && canUse(coll)
-          && !(coll == 'settings' && docId in ['workspace', 'backup'] && request.method != 'get' && request.method != 'list' && !wsAdminNow());
+          && !(coll == 'settings' && docId in ['workspace', 'backup'] && request.method != 'get' && request.method != 'list' && !wsAdminNow())
+          && !(request.method in ['create', 'update', 'delete'] && guestBlocked(coll));
       }
       // CRM web forms: anyone with the link can read a published form...
       match /forms/{formId} {
