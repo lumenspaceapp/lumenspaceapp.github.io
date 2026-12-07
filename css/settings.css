@@ -38,7 +38,7 @@
 .st-in, .st-sel { margin: 0; width: 280px; max-width: 100%; }
 textarea.st-in { width: 340px; resize: vertical; min-height: 64px; font: inherit; }
 .st-sel { padding-right: 26px; cursor: pointer; }
-.st-time { margin: 0; width: 120px; }
+.st-time { margin: 0; width: auto; min-width: max(158px, 10.5em); font-variant-numeric: tabular-nums; } /* room for 12-hour times: 09:00 AM + the clock icon */
 .st-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .st-inline > span:not([class]) { color: var(--muted); font-size: 13px; }
 .st-stack { display: grid; gap: 6px; justify-items: end; }
