@@ -8,6 +8,10 @@
   const worked = e => { if (!e?.start) return 0; const end = e.end || Date.now(); const paused = (e.pauses || []).reduce((a, p) => a + ((p.e || (e.end ? e.end : Date.now())) - p.s), 0); return Math.max(0, end - e.start - paused); };
   const hm = ms => { const m = Math.floor(ms / 60000); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`; };
   const state = e => !e?.start ? "off" : e.end ? "done" : (e.pauses || []).some(p => !p.e) ? "paused" : "working";
+  // the running clock, with seconds: 2h 05m 09s
+  const hms = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 3600)}h ${String(Math.floor(s / 60) % 60).padStart(2, "0")}m ${String(s % 60).padStart(2, "0")}s`; };
+  // Settings → Business hours → "End forgotten workdays after": the longest a workday can stay clocked in (hours, 0 = never)
+  const maxDayH = () => { try { const v = window.Prefs ? Prefs.get("hours.maxWorkday") : 12; return v === undefined || v === null || v === "" ? 12 : +v || 0; } catch { return 12; } };
 
   /* ---------- small helpers ---------- */
   const ME = () => Data.me().key;
@@ -804,7 +808,7 @@
       const out = outRec(me);
       const clockCard = h("div", { class: "clock-card glass co-clock " + s },
         h("div", { class: "app-sub", text: new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }) }),
-        h("div", { class: "clock-big co-clock-t", text: hm(worked(e)) }),
+        h("div", { class: "clock-big co-clock-t", text: hms(worked(e)) }),
         h("div", { class: "app-sub", text: s === "off" ? "Not started yet" : s === "working" ? "Started at " + fmtT(e.start) : s === "paused" ? "On a break" : "Finished at " + fmtT(e.end) }),
         h("div", { class: "co-shiftline" + (sh ? "" : " none"), style: sh ? { "--c": tpl?.color || PALETTE[0] } : {} }, sh ? `🕘 Today's shift ${span2(sh.start, sh.finish)}${tpl ? " · " + tpl.name : ""}` : out ? ABS[out.type]?.[0] + " today" : "No shift planned today"),
         late ? h("span", { class: "tag co-late", dataset: { tc: "red" }, text: `Late by ${late} min` }) : null,
@@ -1062,7 +1066,7 @@
     ready = true;
     draw(true);
     if (S.meeting) try { history.replaceState(null, "", "#/app/company/meeting:" + S.meeting); } catch {}
-    const tick = setInterval(() => { const el = body.querySelector(".co-clock-t"); if (el) el.textContent = hm(worked(Data.get("timelog", entryId(ME(), T())))); }, 30000);
+    const tick = setInterval(() => { const el = body.querySelector(".co-clock-t"); if (el) el.textContent = hms(worked(Data.get("timelog", entryId(ME(), T())))); }, 1000);
     return () => { S.flush?.(); offs.forEach(f => f()); clearInterval(tick); cancelAnimationFrame(raf); };
   }
 
@@ -1076,13 +1080,29 @@
     if (action === "reopen") Data.update("timelog", id, { end: null });
     if (action === "start") { const late = lateBy({ start: now }, shiftOf(me, d)); if (late) UI.toast(`🕘 Clocked in ${late} min after your shift started`); }
   }
+  /* forgotten clocks: a workday still running after the owner's limit is ended automatically, at start + limit
+     (pauses closed there too), so nobody shows up as working for 24 hours. My own app ends my days; the owner's and
+     admins' apps end everyone's, so it happens even if the person never comes back. */
+  let lastAuto = 0;
+  function autoEnd(force) {
+    const lim = maxDayH(); if (!lim || !Data.list) return;
+    const now = Date.now(); if (!force && now - lastAuto < 55000) return; lastAuto = now;
+    const me = Data.me().key, all = Apps.isAdmin ? Apps.isAdmin() : false, limMs = lim * 36e5;
+    Data.list("timelog").filter(e => e.start && !e.end && (e.who === me || all) && now - e.start >= limMs).forEach(e => {
+      const end = e.start + limMs;
+      Data.update("timelog", e.id, { end, autoEnded: true, pauses: (e.pauses || []).map(p => p.e ? p : { ...p, e: Math.max(p.s, end) }) });
+      const msg = `⏹ The workday you started ${Apps.fmtDate ? Apps.fmtDate(e.date) : e.date} at ${new Date(e.start).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} was ended automatically after ${lim} hours`;
+      if (e.who === me) UI.toast(msg + ". Fix the time in Company & HR → Working time if needed.");
+      else Data.notify(e.who, msg, "#/app/company/worktime", "Clock out when you finish so your hours are right.");
+    });
+  }
   // topbar pill showing today's worked time
   function pill() {
     let el = document.getElementById("workPill");
     if (!el) { const tb = document.querySelector(".tb-right"); if (!tb) return; el = h("button", { class: "work-pill", id: "workPill", onclick: () => Apps.go("company", "worktime") }); tb.prepend(el); }
     const e = Data.get("timelog", entryId(Data.me().key, Apps.today())), s = state(e);
     el.style.display = s === "off" ? "none" : "";
-    el.className = "work-pill " + s; el.textContent = (s === "working" ? "🟢 " : s === "paused" ? "⏸ " : "✅ ") + hm(worked(e));
+    el.className = "work-pill " + s; el.textContent = (s === "working" ? "🟢 " : s === "paused" ? "⏸ " : "✅ ") + (s === "done" ? hm(worked(e)) : hms(worked(e)));
   }
   // sidebar badge: requests and reports waiting for me
   function badge() {
@@ -1104,14 +1124,15 @@
   }
   let unPill = null, tick = null, unBg = [];
   function startBg() {
-    unPill && unPill(); unPill = Data.on("timelog", pill); clearInterval(tick); tick = setInterval(pill, 30000);
+    unPill && unPill(); unPill = Data.on("timelog", () => { pill(); autoEnd(true); }); clearInterval(tick); tick = setInterval(() => { pill(); autoEnd(); }, 1000);
+    setTimeout(() => autoEnd(true), 4000);
     unBg.forEach(f => f()); unBg = ["absences", "reports", "settings"].map(c => Data.on(c, badge));
     Data.list("shifts"); // warm up: today's shift for the clock
   }
 
   Apps.register("company", { title: "Company & HR", icon: "🏢", render });
   Apps.HR = { managerOf, departments, headOf, isOut };
-  Apps.Company = { clock, state, worked, hm, entryId, ABS, today: () => Data.get("timelog", entryId(Data.me().key, Apps.today())),
+  Apps.Company = { clock, state, worked, hm, hms, maxDayH, entryId, ABS, today: () => Data.get("timelog", entryId(Data.me().key, Apps.today())),
     requestTimeOff, openProfile, editProfile, isOut, shiftOf, lateBy, approverFor };
   Apps.onWorkspace.add(startBg);
   setTimeout(startBg, 0);

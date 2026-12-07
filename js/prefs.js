@@ -6,7 +6,7 @@
      brand   { logo, theme, accent, mode }                                default look for everyone
      comms   { feedBroadcast, feedDefaultAll, likeText, generalPost (members|all|admins|owner), announceJoins, linkPreviews, driveVersions }
      people  { nameFormat, phoneCountry, showBirthYear, invite, inviteDomains, announceNew }
-     hours   { start, end, weekend: [0-6], weekStart: 0|1|6, holidays: [{ date, name }] }
+     hours   { start, end, weekend: [0-6], weekStart: 0|1|6, holidays: [{ date, name }], maxWorkday (hours a clock-in can run, 0 = no limit) }
      region  { timezone, dateFormat, time24, currency, language }
      security{ idleSignOut (minutes, 0 = off), emailLinks }
      ai      { tasks, feed, crm, chat, meetings, kb }
@@ -18,7 +18,7 @@
     brand: { logo: "", theme: "aurora", accent: "", mode: "" },
     comms: { feedBroadcast: "all", feedDefaultAll: true, likeText: "Like", generalPost: "members", announceJoins: true, linkPreviews: true, driveVersions: 5 },
     people: { nameFormat: "first_last", phoneCountry: "", showBirthYear: true, invite: "managers", inviteDomains: [], announceNew: { chat: true, feed: false } },
-    hours: { start: "09:00", end: "18:00", weekend: [0, 6], weekStart: 1, holidays: [] },
+    hours: { start: "09:00", end: "18:00", weekend: [0, 6], weekStart: 1, holidays: [], maxWorkday: 12 },
     region: { timezone: "", dateFormat: "auto", time24: false, currency: "", language: "en" },
     security: { idleSignOut: 0, emailLinks: true },
     ai: { tasks: true, feed: true, crm: true, chat: true, meetings: true, kb: true },

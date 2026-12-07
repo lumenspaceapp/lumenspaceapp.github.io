@@ -458,7 +458,9 @@
       card("Working time", "Used by Calendar, time off, Booking and task deadlines.", lockable(
         row("Working day", "Start and end", h("span", { class: "st-inline" }, start, h("span", { text: "to" }), end)),
         row("Weekend", "Days off every week (highlighted)", days),
-        row("First day of the week", "", seg([[1, "Monday"], [0, "Sunday"], [6, "Saturday"]], hr.weekStart, v => { wsSave("hours", { weekStart: +v }); ctx.redraw(); })))),
+        row("First day of the week", "", seg([[1, "Monday"], [0, "Sunday"], [6, "Saturday"]], hr.weekStart, v => { wsSave("hours", { weekStart: +v }); ctx.redraw(); })),
+        row("End forgotten workdays after", "If someone stays clocked in, their workday ends by itself this long after it started (counted up to then)",
+          seg([[0, "Never"], [8, "8 h"], [10, "10 h"], [12, "12 h"], [14, "14 h"], [16, "16 h"]], hr.maxWorkday ?? 12, v => wsSave("hours", { maxWorkday: +v }))))),
       card("Holidays", "Days off for everyone. They don't count as working days.", lockable(
         hol.length ? h("div", { class: "st-hols" }, ...hol.map((x, i) => h("div", { class: "st-hol" },
           h("span", { class: "st-hol-d", text: Apps.fmtDate(x.date, { year: true }) }), h("span", { class: "st-hol-n", text: x.name || "Holiday" }),

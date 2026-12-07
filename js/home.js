@@ -77,7 +77,7 @@
     function drawClock() {
       const C = Apps.Company, e = C.today(), s = C.state(e);
       const btn = (label, a, primary) => h("button", { class: "btn" + (primary ? " primary" : ""), text: label, onclick: () => C.clock(a) });
-      clockText.textContent = C.hm(C.worked(e));
+      clockText.textContent = s === "working" || s === "paused" ? (C.hms || C.hm)(C.worked(e)) : C.hm(C.worked(e));
       cards.clock.replaceChildren(card("hm-clock " + s, "Workday", "⏱️", link("Report →", () => Apps.go("company", "worktime")),
         h("div", { class: "hm-clock-body" }, h("div", null, clockText, h("div", { class: "hm-sub", text: s === "off" ? "Not clocked in yet" : s === "working" ? "Working since " + new Date(e.start).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : s === "paused" ? "On a break" : "Day finished" })),
           h("div", { class: "hm-clock-btns" }, ...(s === "off" ? [btn("▶ Start day", "start", true)] : s === "working" ? [btn("⏸", "pause"), btn("⏹ End", "end", true)] : s === "paused" ? [btn("▶ Resume", "resume", true)] : [btn("↺ Continue", "reopen")])))));
@@ -208,7 +208,7 @@
     on("absences", drawTeam);
     on("people", drawHero, drawTeam, () => !typing(cards.chat) && drawChat());
     on("feed", drawUpdates); on("notifications", drawUpdates);
-    timers.push(setInterval(() => { const C = Apps.Company; clockText.textContent = C.hm(C.worked(C.today())); }, 15000));
+    timers.push(setInterval(() => { const C = Apps.Company, e = C.today(), s = C.state(e); clockText.textContent = s === "working" || s === "paused" ? (C.hms || C.hm)(C.worked(e)) : C.hm(C.worked(e)); }, 1000));
     timers.push(setInterval(() => { if (!typing(cards.chat)) drawChat(); drawTeam(); drawHero(); }, 60000)); // presence ages out
     return () => { offs.forEach(f => f()); timers.forEach(clearInterval); };
   }
