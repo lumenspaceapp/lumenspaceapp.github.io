@@ -1,0 +1,39 @@
+# Nightly backup of every Lumen workspace (tools/nightly-backup.mjs).
+# Runs every night at 02:00 India time (20:30 UTC); also from the Actions tab with "Run workflow".
+# Each workspace becomes one encrypted .lumenbak file, kept 30 days as a download on the run's page.
+# Needs two repository secrets: FIREBASE_SERVICE_ACCOUNT (the Firebase service account JSON key) and
+# BACKUP_PASSPHRASE (the passphrase that encrypts the backups; keep it somewhere safe, it's needed to restore).
+name: Nightly backup
+on:
+  schedule:
+    - cron: "30 20 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nightly-backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install the Firebase Admin SDK
+        run: npm install --no-save --no-audit --no-fund firebase-admin@12
+      - name: Back up every workspace (encrypted)
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: node tools/nightly-backup.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lumen-backups-${{ github.run_number }}
+          path: backups/*.lumenbak
+          retention-days: 30
+          if-no-files-found: error

@@ -408,11 +408,29 @@
     } catch (e) { console.warn("export", e); UI.toast(e.code === "offline" ? e.message : "Export failed: " + (e.code || e.message)); }
     finally { setJob(null); }
   }
+  /* nightly backups (tools/nightly-backup.mjs) are encrypted: "LUMENBAK1" + salt(16) + iv(12) + AES-256-GCM(gzip(JSON)) + tag */
+  const MAGIC = "LUMENBAK1";
+  const isLumenbak = buf => new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(9, buf.byteLength))) === MAGIC;
+  async function decryptLumenbak(buf, pass) {
+    const u = new Uint8Array(buf), salt = u.slice(9, 25), iv = u.slice(25, 37), body = u.slice(37);
+    const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]);
+    const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 210000, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    let zipped; try { zipped = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, body); } catch { throw new Error("Wrong passphrase, or the file is damaged."); }
+    return await new Response(new Blob([zipped]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  }
+  const askPass = () => Apps.form("Backup passphrase", [{ key: "pass", label: "This nightly backup is encrypted. Enter the backup passphrase that was set for nightly backups.", type: "password", required: true }], {}, { ok: "Open backup" });
   function restoreFromFile() {
-    const inp = h("input", { type: "file", accept: ".json,application/json", style: { display: "none" } });
+    const inp = h("input", { type: "file", accept: ".json,application/json,.lumenbak", style: { display: "none" } });
     inp.addEventListener("change", async () => {
       const f = inp.files[0]; inp.remove(); if (!f) return;
-      try { restoreDialog(parseBackup(await f.text()), f.name); } catch (e) { UI.toast(e.message); }
+      try {
+        const buf = await f.arrayBuffer();
+        if (!isLumenbak(buf)) return restoreDialog(parseBackup(new TextDecoder().decode(buf)), f.name);
+        for (;;) { // ask until it opens, or they cancel
+          const v = await askPass(); if (!v) return;
+          try { return restoreDialog(parseBackup(await decryptLumenbak(buf, v.pass)), f.name); } catch (e) { UI.toast(e.message); }
+        }
+      } catch (e) { UI.toast(e.message); }
     });
     document.body.append(inp); inp.click();
   }
@@ -540,7 +558,15 @@
       row("Restore from a file", "Pick a Lumen backup file. You'll see what's inside and choose what to bring back before anything changes.",
         h("button", { class: "btn", text: "Restore from file…", disabled: !!job, onclick: restoreFromFile })));
 
-    return [status, autoCard, listCard, fileCard, card("How backups work", "", honest)];
+    /* nightly backups on the server (GitHub Actions, tools/nightly-backup.mjs) */
+    const n = c.nightly || {};
+    const nightlyCard = card("Nightly backups (automatic)", "Every night at 2 AM (India time) every workspace is backed up automatically, with nobody needing Lumen open. Backups are encrypted and kept for 30 days.",
+      row("Last nightly backup", n.lastAt ? (n.ok ? `${fmtWhen(n.lastAt)} · ${fmtSize(n.size || 0)} · ${plural(n.items || 0, "item")}` : `Failed on ${fmtWhen(n.lastAt)} (${n.error || "error"})`) : "Not run yet: the first one runs tonight",
+        h("span", { class: "st-status " + (n.lastAt ? (n.ok ? "ok" : "off") : "off"), text: n.lastAt ? (n.ok ? "● OK" : "● Failed") : "● Waiting" })),
+      isAdmin() ? row("Download a nightly backup", "Open the latest run, download “lumen-backups”, unzip it, then use Restore from file below with your workspace's .lumenbak file. You'll need the backup passphrase.",
+        h("a", { class: "btn", href: "https://github.com/lumenspaceapp/lumenspaceapp.github.io/actions/workflows/nightly-backup.yml", target: "_blank", rel: "noopener", text: "Open nightly backups ↗" })) : null);
+
+    return [status, nightlyCard, autoCard, listCard, fileCard, card("How backups work", "", honest)];
   }
 
   // openRestore(jsonText): the restore preview for a backup file's text (used by the section; handy for testing too)
