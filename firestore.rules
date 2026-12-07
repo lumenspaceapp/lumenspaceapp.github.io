@@ -7,6 +7,11 @@ service cloud.firestore {
       return signedIn() && myEmail() in get(/databases/$(database)/documents/workspaces/$(ws)).data.members;
     }
 
+    // a person's own private records (e.g. the original of their uploaded avatar photo): only they can read or write
+    match /users/{uid}/private/{doc} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
     match /workspaces/{ws} {
       // workspace doc helpers for the update rule (access levels)
       function wsRole(d) { return d.get('roles', {}).get(myEmail(), 'member'); }

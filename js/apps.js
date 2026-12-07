@@ -236,12 +236,55 @@
     c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
     return await new Promise(r => c.toBlob(b => r(b || blob), "image/jpeg", .9));
   }
-  /* change the framing of my photo again: from the original when this browser has it, else from the photo itself */
+  /* the original in the cloud: users/{uid}/private/avatar = { src (JPEG data URL, under 900 KB), crop, sig, at }.
+     Only the signed-in person can read or write it (firestore.rules), so it follows them to every device. */
+  const cloudRef = () => { const C = window.Cloud; return C?.user && C.fs?.fb && C.fs.db ? C.fs.fb.doc(C.fs.db, "users", C.user.uid, "private", "avatar") : null; };
+  async function cloudSrc(val) {
+    const ref = cloudRef(); if (!ref) return undefined;
+    const fb = Cloud.fs.fb;
+    try {
+      if (val === undefined) { const s = await fb.getDoc(ref); return s.exists() ? s.data() : null; }
+      await fb.setDoc(ref, val, { merge: true }); return true;
+    } catch (e) { console.warn("photo original", e.code || e); return undefined; }
+  }
+  // a JPEG data URL small enough for one cloud record
+  async function cloudData(blob) {
+    const url = URL.createObjectURL(blob), img = new Image();
+    try { await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; }); } finally { URL.revokeObjectURL(url); }
+    let max = 1200, q = .85, data = "";
+    for (let i = 0; i < 6; i++) {
+      const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement("canvas");
+      c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      data = c.toDataURL("image/jpeg", q);
+      if (data.length < 900000) return data;
+      q = Math.max(.6, q - .1); max = Math.round(max * .85);
+    }
+    return data.length < 1000000 ? data : "";
+  }
+  const dataBlob = async data => (await fetch(data)).blob();
+  /* remember the original + framing: in this browser (whole file) and in the cloud (copy small enough for one record).
+     srcChanged false = only the framing changed, so the cloud copy of the photo isn't uploaded again */
+  async function keepOriginal(blob, crop, sig, srcChanged) {
+    await photoSrc(meKey(), { blob, crop, sig, at: Date.now() });
+    if (!srcChanged) return cloudSrc({ crop, sig, at: Date.now() });
+    const src = await cloudData(blob).catch(() => "");
+    if (src) return cloudSrc({ src, crop, sig, at: Date.now() });
+  }
+
+  /* change the framing of my photo again: from the original (this browser, else the cloud), else from the photo itself */
   async function adjustPhoto(current) {
     current = current || uploadedOf(Data.me());
     if (!current) return cropPhoto();
+    const sig = photoSig(current);
     const rec = await photoSrc(meKey());
-    if (rec && rec.blob && rec.sig === photoSig(current)) return cropPhoto(rec.blob, { start: rec.crop, adjust: true });
+    if (rec && rec.blob && rec.sig === sig) return cropPhoto(rec.blob, { start: rec.crop, adjust: true, sameSrc: true });
+    const cl = await cloudSrc();
+    if (cl && cl.src && cl.sig === sig) {
+      const blob = await dataBlob(cl.src);
+      await photoSrc(meKey(), { blob, crop: cl.crop, sig, at: Date.now() }); // keep it in this browser too
+      return cropPhoto(blob, { start: cl.crop, adjust: true, sameSrc: true });
+    }
     const blob = await (await fetch(current)).blob();
     return cropPhoto(new File([blob], "photo.jpg", { type: blob.type || "image/jpeg" }), { adjust: true, fromCrop: true });
   }
@@ -278,7 +321,7 @@
       view.addEventListener("pointerup", end); view.addEventListener("pointercancel", end);
       const save = h("button", { type: "button", class: "btn primary", text: "Use this photo" });
       const m = UI.modal(copts.adjust ? "Adjust your photo" : "Your photo", h("div", { class: "ph-crop" },
-        h("p", { class: "ph-sub", text: copts.fromCrop ? "Drag to move and zoom in. (The original photo isn't saved in this browser, so you can only zoom in further. Upload it again to zoom out.)" : "Drag to move and zoom in so your face fills the circle, like a passport photo." }),
+        h("p", { class: "ph-sub", text: copts.fromCrop ? "Drag to move and zoom in. (The original of this photo isn't saved, so you can only zoom in further. Upload it again to zoom out.)" : "Drag to move and zoom in so your face fills the circle, like a passport photo." }),
         view, h("div", { class: "ph-zrow" }, h("span", { text: "−" }), slider, h("span", { text: "+" })),
         h("div", { class: "f-actions" }, h("button", { type: "button", class: "btn", text: copts.adjust ? "Upload a different photo" : "Choose another photo", onclick: async () => { done = true; m.close(); URL.revokeObjectURL(url); resolve(await cropPhoto()); } }),
           h("span", { style: { display: "flex", gap: "8px" } }, h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => m.close() }), save))),
@@ -294,8 +337,8 @@
         done = true; m.close();
         // keep the original and the framing so the crop can be changed later (not when re-cropping a crop: that original is gone)
         if (!copts.fromCrop) {
-          const w = img.naturalWidth * base * zoom, hh = img.naturalHeight * base * zoom;
-          keepable(file, img).then(blob => photoSrc(meKey(), { blob, crop: { zoom, nx: x / w, ny: y / hh }, sig: photoSig(data), at: Date.now() }));
+          const w = img.naturalWidth * base * zoom, hh = img.naturalHeight * base * zoom, crop = { zoom, nx: x / w, ny: y / hh };
+          keepable(file, img).then(blob => keepOriginal(blob, crop, photoSig(data), !copts.sameSrc)).catch(e => console.warn("photo original", e));
         }
         URL.revokeObjectURL(url); resolve(data);
       };
