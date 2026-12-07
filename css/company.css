@@ -426,3 +426,13 @@ button.co-node-head:hover { background: var(--active); }
 
 /* parts switched off in Settings → Tools are hidden with the hidden attribute */
 .app-tabs > button[hidden], .app-actions > [hidden], .seg > button[hidden], .tk-eff[hidden] { display: none !important; }
+
+/* days that ended automatically (nobody clocked out): orange corner + ⏹ */
+.co-wt-c.auto::before { content: ""; position: absolute; top: 0; left: 0; border-style: solid; border-width: 9px 9px 0 0; border-color: #f59e0b transparent transparent transparent; border-top-left-radius: 4px; }
+.co-auto-n { margin-left: auto; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 99px; background: rgba(245, 158, 11, .16); color: #b45309; flex: none; }
+[data-theme="dark"] .co-auto-n { color: #fbbf24; }
+.tw-c.auto { color: #b45309; font-weight: 600; }
+[data-theme="dark"] .tw-c.auto { color: #fbbf24; }
+.co-wtc-s:has(> .auto) { grid-template-columns: repeat(5, 1fr); }
+.co-wtc-s .auto b { color: #d97706; }
+.co-wtc-strip i.auto { background: #f59e0b; }

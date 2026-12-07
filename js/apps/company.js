@@ -9,6 +9,7 @@
   const hm = ms => { const m = Math.floor(ms / 60000); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`; };
   const state = e => !e?.start ? "off" : e.end ? "done" : (e.pauses || []).some(p => !p.e) ? "paused" : "working";
   // the running clock, with seconds: 2h 05m 09s
+  const autoTip = l => l?.autoEnded ? `ended automatically after ${Math.round((l.end - l.start) / 36e5)} h (nobody clocked out)` : "";
   const hms = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 3600)}h ${String(Math.floor(s / 60) % 60).padStart(2, "0")}m ${String(s % 60).padStart(2, "0")}s`; };
   // Settings → Business hours → "End forgotten workdays after": the longest a workday can stay clocked in (hours, 0 = never)
   const maxDayH = () => { try { const v = window.Prefs ? Prefs.get("hours.maxWorkday") : 12; return v === undefined || v === null || v === "" ? 12 : +v || 0; } catch { return 12; } };
@@ -809,7 +810,7 @@
       const clockCard = h("div", { class: "clock-card glass co-clock " + s },
         h("div", { class: "app-sub", text: new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }) }),
         h("div", { class: "clock-big co-clock-t", text: hms(worked(e)) }),
-        h("div", { class: "app-sub", text: s === "off" ? "Not started yet" : s === "working" ? "Started at " + fmtT(e.start) : s === "paused" ? "On a break" : "Finished at " + fmtT(e.end) }),
+        h("div", { class: "app-sub", text: s === "off" ? "Not started yet" : s === "working" ? "Started at " + fmtT(e.start) : s === "paused" ? "On a break" : (e.autoEnded ? "⏹ Ended automatically at " : "Finished at ") + fmtT(e.end) }),
         h("div", { class: "co-shiftline" + (sh ? "" : " none"), style: sh ? { "--c": tpl?.color || PALETTE[0] } : {} }, sh ? `🕘 Today's shift ${span2(sh.start, sh.finish)}${tpl ? " · " + tpl.name : ""}` : out ? ABS[out.type]?.[0] + " today" : "No shift planned today"),
         late ? h("span", { class: "tag co-late", dataset: { tc: "red" }, text: `Late by ${late} min` }) : null,
         h("div", { class: "clock-btns" }, ...btns));
@@ -819,7 +820,9 @@
       const weekCard = h("div", { class: "report glass co-week" }, h("h3", { text: people.length > 1 ? "This week · team" : "This week" }),
         h("div", { class: "co-scroll", dataset: { keep: "wk" } }, h("div", { class: "tw-grid", style: { gridTemplateColumns: `160px repeat(7, minmax(54px, 1fr)) 80px` } }, h("span"),
           ...week.map(d => h("span", { class: "tw-h" + (d === T() ? " today" : ""), text: dayShort(d) })), h("span", { class: "tw-h", text: "Total" }),
-          ...people.flatMap(p => { let tot = 0; const cells = week.map(d => { const ms = worked(logs.get(p.key + "|" + d)); tot += ms; return h("span", { class: "tw-c" + (ms ? " has" : ""), text: ms ? hm(ms) : outRec(p.key, d) ? (ABS[outRec(p.key, d).type]?.[0] || "").split(" ")[0] : "—" }); });
+          ...people.flatMap(p => { let tot = 0; const cells = week.map(d => { const l = logs.get(p.key + "|" + d), ms = worked(l); tot += ms;
+              return h("span", { class: "tw-c" + (ms ? " has" : "") + (l?.autoEnded ? " auto" : ""), title: l?.autoEnded ? "⏹ " + autoTip(l) : null,
+                text: ms ? hm(ms) + (l?.autoEnded ? " ⏹" : "") : outRec(p.key, d) ? (ABS[outRec(p.key, d).type]?.[0] || "").split(" ")[0] : "—" }); });
             return [h("span", { class: "who" }, Apps.avatar(p, 20), p.name), ...cells, h("b", { class: "tw-c", text: hm(tot) })]; }))));
       const top = h("div", { class: "time-wrap" }, clockCard, weekCard);
       if (!(isAdmin() || isHead())) return h("div", null, top);
@@ -830,37 +833,39 @@
       const abs = Data.list("absences").filter(a => stat(a) === "approved");
       const people = team().filter(p => inDept(p, S.wtDept));
       const rows = people.map(p => {
-        let ms = 0, worked_ = 0, lates = 0, off = 0;
+        let ms = 0, worked_ = 0, lates = 0, off = 0, autos = 0;
         const cells = days.map(d => {
           const l = logs.get(p.key + "|" + d), w = worked(l), sh = idx.get(p.key + "|" + d), late = lateBy(l, sh), a = abs.find(x => x.who === p.key && covers(x, d));
-          if (w) { ms += w; worked_++; } if (late) lates++; if (a && isWork(d)) off += a.half ? .5 : 1;
-          return { d, w, late, a, sh };
+          if (w) { ms += w; worked_++; } if (late) lates++; if (a && isWork(d)) off += a.half ? .5 : 1; if (l?.autoEnded) autos++;
+          return { d, w, late, a, sh, l };
         });
-        return { p, cells, ms, worked: worked_, lates, off };
+        return { p, cells, ms, worked: worked_, lates, off, autos };
       });
       const label = S.wtMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-      const exportCsv = () => download(`worktime-${Apps.iso(S.wtMonth).slice(0, 7)}.csv`, [["Name", "Email", "Department", ...days, "Hours", "Days worked", "Late arrivals", "Days off"],
-        ...rows.map(r => [r.p.name, r.p.email || "", r.p.dept || "", ...r.cells.map(c => c.w ? (c.w / 36e5).toFixed(2) : c.a ? (c.a.type || "off") : ""), (r.ms / 36e5).toFixed(2), r.worked, r.lates, r.off])]);
+      const exportCsv = () => download(`worktime-${Apps.iso(S.wtMonth).slice(0, 7)}.csv`, [["Name", "Email", "Department", ...days, "Hours", "Days worked", "Late arrivals", "Days off", "Auto-ended days"],
+        ...rows.map(r => [r.p.name, r.p.email || "", r.p.dept || "", ...r.cells.map(c => c.w ? (c.w / 36e5).toFixed(2) + (c.l?.autoEnded ? " (auto)" : "") : c.a ? (c.a.type || "off") : ""), (r.ms / 36e5).toFixed(2), r.worked, r.lates, r.off, r.autos])]);
       const grid = h("div", { class: "co-wt", style: { gridTemplateColumns: `170px repeat(${days.length}, minmax(34px, 1fr)) repeat(4, 58px)` } },
         h("div", { class: "co-wt-h co-wt-n" }, "Person"), ...days.map(d => h("div", { class: "co-wt-h" + (isWork(d) ? "" : " we") + (d === t ? " today" : "") }, h("b", { text: +d.slice(8) }), h("small", { text: WD[dow(d)][0] }))),
         ...["Hours", "Days", "Late", "Off"].map(x => h("div", { class: "co-wt-h co-wt-t", text: x })),
-        ...rows.flatMap(r => [h("div", { class: "co-wt-n", onclick: () => openProfile(r.p.key) }, Apps.avatar(r.p, 22), h("span", { text: r.p.name })),
-          ...r.cells.map(c => h("div", { class: "co-wt-c" + (isWork(c.d) ? "" : " we") + (c.d === t ? " today" : "") + (c.w ? " has" : "") + (c.late ? " late" : "") + (c.a ? " out" : ""),
+        ...rows.flatMap(r => [h("div", { class: "co-wt-n", onclick: () => openProfile(r.p.key) }, Apps.avatar(r.p, 22), h("span", { text: r.p.name }),
+            r.autos ? h("span", { class: "co-auto-n", title: `${r.autos} day${r.autos === 1 ? "" : "s"} ended automatically this month (forgot to clock out)`, text: "⏹ " + r.autos }) : null),
+          ...r.cells.map(c => h("div", { class: "co-wt-c" + (isWork(c.d) ? "" : " we") + (c.d === t ? " today" : "") + (c.w ? " has" : "") + (c.late ? " late" : "") + (c.a ? " out" : "") + (c.l?.autoEnded ? " auto" : ""),
             style: c.a ? { "--c": ABS[c.a.type]?.[1] || "#64748b" } : {},
-            title: [dayShort(c.d), c.w ? hm(c.w) : "", c.sh ? `shift ${span2(c.sh.start, c.sh.finish)}` : "", c.late ? `late by ${c.late} min` : "", c.a ? ABS[c.a.type]?.[0] : ""].filter(Boolean).join(" · "),
+            title: [dayShort(c.d), c.w ? hm(c.w) : "", autoTip(c.l), c.sh ? `shift ${span2(c.sh.start, c.sh.finish)}` : "", c.late ? `late by ${c.late} min` : "", c.a ? ABS[c.a.type]?.[0] : ""].filter(Boolean).join(" · "),
             text: c.w ? (c.w / 36e5).toFixed(1) : c.a ? (ABS[c.a.type]?.[0] || "").split(" ")[0] : "" })),
           h("div", { class: "co-wt-t" }, h("b", { text: fmtN(r.ms / 36e5) })), h("div", { class: "co-wt-t", text: r.worked }), h("div", { class: "co-wt-t" + (r.lates ? " bad" : ""), text: r.lates }), h("div", { class: "co-wt-t", text: fmtN(r.off) })]));
       const cards = h("div", { class: "co-wt-cards" }, ...rows.map(r => h("div", { class: "co-wtc glass", onclick: () => openProfile(r.p.key) },
         h("div", { class: "co-lname" }, Apps.avatar(r.p, 32), h("span", null, h("b", { text: r.p.name }), h("small", { text: r.p.dept || "" }))),
         h("div", { class: "co-wtc-s" }, h("div", null, h("b", { text: fmtN(r.ms / 36e5) }), h("small", { text: "hours" })), h("div", null, h("b", { text: r.worked }), h("small", { text: "days" })),
-          h("div", { class: r.lates ? "bad" : "" }, h("b", { text: r.lates }), h("small", { text: "late" })), h("div", null, h("b", { text: fmtN(r.off) }), h("small", { text: "off" }))),
-        h("div", { class: "co-wtc-strip" }, ...r.cells.map(c => h("i", { class: (c.w ? "has" : "") + (c.late ? " late" : "") + (c.a ? " out" : "") + (isWork(c.d) ? "" : " we"), style: c.w ? { opacity: Math.min(1, .35 + c.w / 36e5 / 10) } : {} }))))));
+          h("div", { class: r.lates ? "bad" : "" }, h("b", { text: r.lates }), h("small", { text: "late" })), h("div", null, h("b", { text: fmtN(r.off) }), h("small", { text: "off" })),
+          r.autos ? h("div", { class: "auto", title: "Days that ended automatically (forgot to clock out)" }, h("b", { text: r.autos }), h("small", { text: "auto-ended" })) : null),
+        h("div", { class: "co-wtc-strip" }, ...r.cells.map(c => h("i", { class: (c.w ? "has" : "") + (c.late ? " late" : "") + (c.a ? " out" : "") + (c.l?.autoEnded ? " auto" : "") + (isWork(c.d) ? "" : " we"), style: c.w ? { opacity: Math.min(1, .35 + c.w / 36e5 / 10) } : {} }))))));
       return h("section", { class: "report glass co-month" },
         h("div", { class: "co-sec-h" }, h("h3", { text: "Worktime report" }), h("small", { text: "Hours from the clock, late arrivals against shifts, approved absences" })),
         h("div", { class: "app-toolbar" }, nav(label, () => { S.wtMonth.setMonth(S.wtMonth.getMonth() - 1); draw(); }, () => { S.wtMonth.setMonth(S.wtMonth.getMonth() + 1); draw(); }, () => { S.wtMonth = new Date(m0); draw(); }),
           select(S.wtDept, deptOpts(), v => { S.wtDept = v; draw(); }), h("span", { class: "grow" }), h("button", { class: "btn", text: "⬇ Export CSV", onclick: exportCsv })),
         rows.length ? h("div", null, h("div", { class: "co-scroll co-wt-wrap", dataset: { keep: "wt" } }, grid), cards) : Apps.empty("⏱️", "Nobody to show."),
-        h("small", { class: "co-muted", text: "Cells show hours worked. Red marks a late start (more than 10 minutes after the shift began)." }));
+        h("small", { class: "co-muted", text: "Cells show hours worked. Red marks a late start (more than 10 minutes after the shift began). An orange corner (⏹) marks a day that ended automatically because nobody clocked out; it counts only up to the limit in Settings → Business hours." }));
     }
 
     /* ---------- Schedules ---------- */
